@@ -10,12 +10,12 @@ from typing import Optional
 import ee  # type: ignore[attr-defined]  # pylint: disable=no-member
 import pandas as pd
 
-from data_pipeline.config.pipeline_settings import LOOKBACK_DAYS
+from data_pipeline.config.pipeline_settings import DATA_DIR, LOOKBACK_DAYS
 from data_pipeline.gee.auth import get_pakistan_districts, initialize_gee
 from data_pipeline.gee.rainfall_collections import get_chirps_daily
 
-OUTPUT_FILE = Path("data/timeseries/rainfall/chirps_district_daily.parquet")
-OUTPUT_DIR = Path("data/timeseries/rainfall/chirps_district_daily")
+OUTPUT_FILE = DATA_DIR / "timeseries" / "rainfall" / "chirps_district_daily.parquet"
+OUTPUT_DIR = DATA_DIR / "timeseries" / "rainfall" / "chirps_district_daily"
 
 
 def resolve_window(
@@ -64,7 +64,10 @@ def download_rainfall(
 
     collection = (
         get_chirps_daily()
-        .filterDate(start_date, end_date)
+        .filterDate(
+            start_date,
+            (date.fromisoformat(end_date) + timedelta(days=1)).isoformat(),
+        )
         .select("precipitation")
         .map(lambda img: img.set("date", img.date().format("YYYY-MM-dd")))
     )

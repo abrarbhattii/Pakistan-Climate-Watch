@@ -12,6 +12,7 @@ from typing import Optional
 import duckdb
 import pandas as pd
 
+from data_pipeline.config.pipeline_settings import DATA_DIR
 from data_pipeline.jobs.download_rainfall import download_rainfall
 from data_pipeline.jobs.download_temperature import download_temperature
 from data_pipeline.jobs.download_ndvi import download_ndvi
@@ -19,7 +20,6 @@ from data_pipeline.jobs.download_flood_sentinel1 import download_flood_sentinel1
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DATA_DIR = REPO_ROOT / "data"
 
 
 def _max_date_from_parquet_dir(parquet_dir: Path) -> Optional[date]:
@@ -54,11 +54,9 @@ def _resolve_start(latest: Optional[date], fallback_days: int = 45) -> date:
     return date.today() - timedelta(days=fallback_days)
 
 
-def _run_script(module_path: str) -> None:
-    """Run a Python script as a module to ensure proper imports."""
-    # Convert file path to module path (e.g., data_pipeline/jobs/script.py -> data_pipeline.jobs.script)
-    module_name = module_path.replace("/", ".").replace("\\", ".").replace(".py", "")
-    subprocess.run([sys.executable, "-m", module_name], check=True)
+def _run_module(module_name: str, *args: str) -> None:
+    """Run a Python module from the repository root."""
+    subprocess.run([sys.executable, "-m", module_name, *args], check=True)
 
 
 def main() -> None:
@@ -108,13 +106,26 @@ def main() -> None:
 
     # Derived datasets
     print("Recomputing VCI...")
-    _run_script("backend.scripts.calculate_vci")
+    _run_module(
+        "backend.scripts.calculate_vci",
+        "--input-file",
+        str(DATA_DIR / "timeseries" / "vegetation" / "ndvi_district_16day.parquet"),
+        "--output-dir",
+        str(DATA_DIR / "timeseries" / "indices" / "vci"),
+    )
 
     print("Recomputing SPI/SPEI indices...")
-    _run_script("data_pipeline.jobs.run_compute_indices")
+    _run_module("data_pipeline.jobs.run_compute_indices", "--data-dir", str(DATA_DIR))
 
     print("Recomputing ETCCDI indices (CDD, R20mm, GDD)...")
-    _run_script("data_pipeline.jobs.run_compute_agri_indices")
+    _run_module("data_pipeline.jobs.run_compute_agri_indices", "--data-dir", str(DATA_DIR))
+
+    print("Validating refreshed geospatial and time-series data...")
+    _run_module(
+        "data_pipeline.jobs.validate_refresh_outputs",
+        "--data-dir",
+        str(DATA_DIR),
+    )
 
     print("✅ Monthly refresh completed.")
 

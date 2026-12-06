@@ -12,12 +12,14 @@ from typing import Optional
 import ee  # type: ignore[attr-defined]  # pylint: disable=no-member
 import pandas as pd
 
-from data_pipeline.config.pipeline_settings import LOOKBACK_DAYS
+from data_pipeline.config.pipeline_settings import DATA_DIR, LOOKBACK_DAYS
 from data_pipeline.gee.auth import get_pakistan_districts, initialize_gee
 from data_pipeline.gee.temperature_collections import get_era5_daily, temperature_bands
 
-OUTPUT_FILE = Path("data/timeseries/temperature/district_daily.parquet")
-OUTPUT_DIR = Path("data/timeseries/temperature/district_daily")
+OUTPUT_FILE = DATA_DIR / "timeseries" / "temperature" / "district_daily.parquet"
+OUTPUT_DIR = DATA_DIR / "timeseries" / "temperature" / "district_daily"
+# Keep flattened getInfo() responses below Earth Engine's 5,000-feature limit.
+CHUNK_DAYS = 30
 
 
 def resolve_dates(start_date: Optional[str], end_date: Optional[str]) -> tuple[str, str]:
@@ -56,25 +58,35 @@ def download_temperature(
 
     start_date, end_date = resolve_dates(start_date, end_date)
 
+    bands = temperature_bands()
     collection = (
         get_era5_daily()
-        .filterDate(start_date, end_date)
-        .select(list(temperature_bands().values()))
+        .filterDate(
+            start_date,
+            (date.fromisoformat(end_date) + timedelta(days=1)).isoformat(),
+        )
+        .select(list(bands.values()))
         .map(lambda img: img.set("date", img.date().format("YYYY-MM-dd")))
     )
     districts = get_pakistan_districts()
 
     def annotate(img):
         celsius = img.unmask().subtract(273.15)
-        renamed = celsius.rename(["temp_mean", "temp_min", "temp_max"])
+        renamed = celsius.rename(list(bands))
         return renamed.set("date", img.get("date"))
 
     def reduce_per_district(img):
-        return img.reduceRegions(
+        reduced = img.reduceRegions(
             collection=districts,
             reducer=ee.Reducer.mean(),
             scale=10000,
-        ).map(lambda feat: feat.set("date", img.get("date")))
+        )
+        # The table needs properties only; avoid repeating district geometry per day.
+        return reduced.map(
+            lambda feat: ee.Feature(
+                None, feat.toDictionary()
+            ).set("date", img.get("date"))
+        )
 
     rows = []
     any_samples = False
@@ -82,7 +94,7 @@ def download_temperature(
     end_date_obj = date.fromisoformat(end_date)
 
     while chunk_start <= end_date_obj:
-        chunk_end = min(chunk_start + timedelta(days=29), end_date_obj)
+        chunk_end = min(chunk_start + timedelta(days=CHUNK_DAYS - 1), end_date_obj)
         chunk_collection = collection.filterDate(
             chunk_start.isoformat(),
             (chunk_end + timedelta(days=1)).isoformat(),

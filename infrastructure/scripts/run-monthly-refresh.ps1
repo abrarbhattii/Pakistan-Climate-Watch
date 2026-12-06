@@ -19,4 +19,4 @@ if (-not $conda) {
 
 Set-Location $RepoRoot
 
-& $conda run -n climate-data-portal python data_pipeline/jobs/run_update_monthly.py
+& $conda run -n climate-data-portal python -m data_pipeline.jobs.run_monthly_refresh

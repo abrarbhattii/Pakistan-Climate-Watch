@@ -3,9 +3,10 @@ node_modules/
 .env
 *.pyc
 
-# Local data lake (track structure only)
-data/*
-!data/.gitkeep
+# Track datasets; keep local caches and temporary backups out of Git.
+data/cache/
+data/.temperature-original-backup-*/
+data/.temperature-regeneration-staging/
 
 .claude/
 settings.local.json

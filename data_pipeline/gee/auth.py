@@ -9,7 +9,14 @@ from typing import Optional
 
 import ee
 
-DEFAULT_PROJECT = "climate-portal-475215"
+from data_pipeline.config.pipeline_settings import (
+    DATA_DIR,
+    GEE_PROJECT_ID,
+    REPO_ROOT,
+    is_gee_enabled,
+)
+
+DEFAULT_PROJECT = GEE_PROJECT_ID
 _INITIALIZED = False
 _LOCAL_DISTRICTS_CACHE: Optional[ee.FeatureCollection] = None
 _LOCAL_PROVINCES_CACHE: Optional[ee.FeatureCollection] = None
@@ -18,6 +25,12 @@ _LOCAL_BOUNDARY_CACHE: Optional[ee.FeatureCollection] = None
 
 def initialize_gee(project: Optional[str] = None) -> bool:
     """Initialize Google Earth Engine."""
+    if not is_gee_enabled():
+        print(
+            "Earth Engine is disabled by GEE_ENABLED=false, "
+            "but this data pipeline requires Earth Engine."
+        )
+        return False
     if _INITIALIZED:
         return True
     try:
@@ -36,8 +49,8 @@ def initialize_gee(project: Optional[str] = None) -> bool:
 def _resolve_local_geojson_path(filename: str) -> Optional[Path]:
     """Resolve a local GeoJSON seed path from common locations."""
     candidates = [
-        Path("data/vector/regions") / filename,  # after init-data-structure.sh
-        Path("infrastructure/seed-data") / filename,  # repo seed-data
+        DATA_DIR / "vector" / "regions" / filename,
+        REPO_ROOT / "infrastructure" / "seed-data" / filename,
     ]
     for candidate in candidates:
         if candidate.exists():

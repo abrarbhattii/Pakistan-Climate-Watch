@@ -13,6 +13,8 @@ from typing import Dict, Iterable, List, Optional, Tuple
 import ee  # type: ignore[attr-defined]  # pylint: disable=no-member
 import pandas as pd
 
+from data_pipeline.config.pipeline_settings import DATA_DIR
+
 # Ensure repo root is on sys.path so `import data_pipeline...` works even when
 # executing this file via `python data_pipeline/jobs/...` on Windows.
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -29,10 +31,10 @@ except ModuleNotFoundError:
     from gee.auth import get_pakistan_districts, initialize_gee  # type: ignore[no-redef]
     from gee.sentinel1_collections import get_sentinel1_grd  # type: ignore[no-redef]
 
-# Always anchor outputs under the repo root so running from different working
-# directories doesn't silently write to the wrong place.
-EXTENT_DIR = REPO_ROOT / "data" / "timeseries" / "flood" / "flood_extent"
-FREQUENCY_DIR = REPO_ROOT / "data" / "timeseries" / "flood" / "flood_water_frequency"
+# Use the configured data root so running from different working directories
+# doesn't silently write to the wrong place.
+EXTENT_DIR = DATA_DIR / "timeseries" / "flood" / "flood_extent"
+FREQUENCY_DIR = DATA_DIR / "timeseries" / "flood" / "flood_water_frequency"
 
 
 def _getinfo_with_retry(

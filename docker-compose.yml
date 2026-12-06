@@ -1,2 +1,38 @@
-﻿# TODO: define Docker services
+services:
+  api:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/backend.Dockerfile
+    environment:
+      DATA_DIR: /app/data
+      GEE_ENABLED: ${GEE_ENABLED:-false}
+      GEE_PROJECT_ID: ${GEE_PROJECT_ID:-}
+    volumes:
+      - ${PORTAL_DATA_PATH:-./data}:/app/data:ro
+    expose:
+      - "8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health/', timeout=5)"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/frontend.Dockerfile
+      args:
+        VITE_API_BASE_URL: /api
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${PORT:-8080}:80"
+    restart: unless-stopped
 

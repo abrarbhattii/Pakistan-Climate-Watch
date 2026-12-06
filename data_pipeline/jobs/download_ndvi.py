@@ -10,6 +10,7 @@ from typing import Iterable, List, Tuple
 import ee  # type: ignore[attr-defined]  # pylint: disable=no-member
 import pandas as pd
 
+from data_pipeline.config.pipeline_settings import DATA_DIR
 from data_pipeline.gee.auth import get_pakistan_districts, initialize_gee
 from data_pipeline.gee.ndvi_collections import (
     get_modis_ndvi_collection,
@@ -17,7 +18,7 @@ from data_pipeline.gee.ndvi_collections import (
 )
 from data_pipeline.indices.vci_calculator import recompute_vci_baseline
 
-OUTPUT_PATH = Path("data/timeseries/vegetation/ndvi_district_16day.parquet")
+OUTPUT_PATH = DATA_DIR / "timeseries" / "vegetation" / "ndvi_district_16day.parquet"
 CHUNK_DAYS = 64  # limit per reduceRegions call
 
 

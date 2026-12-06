@@ -79,6 +79,52 @@ The pipeline lives in `data_pipeline/` and includes download + ETL jobs for:
 - CHIRPS rainfall
 - MODIS NDVI / VCI
 
+### Refresh runtime configuration
+
+Run the portal refresh from the repository root:
+
+```bash
+python -m data_pipeline.jobs.run_monthly_refresh
+```
+
+Configure the worker with `DATA_DIR` pointing to persistent storage shared with
+the backend, `REGIONS_SOURCE=local`, and `GEE_ENABLED=true`. The pipeline
+requires Earth Engine for its temperature, rainfall, NDVI, and Sentinel-1
+downloads. Set `GEE_PROJECT_ID` if the worker should use a project other than
+the code default, and provide Earth Engine credentials through the runtime's
+credential mechanism rather than committing them.
+
+Relative `DATA_DIR` values are resolved from the repository root. The PowerShell
+helper `infrastructure/scripts/run-monthly-refresh.ps1` runs this same module.
+The refresh ends by validating district boundaries, IDs, CRS, key uniqueness,
+numeric ranges, district coverage, and source-specific freshness. Current
+freshness limits are 14 days for temperature, 90 for rainfall, 45 for NDVI,
+and 90 for flood products; revise them only when upstream publication cadence
+has been confirmed.
+
+### Container deployment
+
+The Docker Compose setup runs the API and static frontend, with the API reading
+the shared data directory as read-only. Copy `.env.example` to `.env`, set
+`PORTAL_DATA_PATH` to the persistent data directory, then run:
+
+```bash
+docker compose up --build -d
+```
+
+The portal is available on port `8080` by default (or the configured `PORT`).
+Only the frontend port is published; its Nginx server proxies `/api/` requests
+to the internal API service. `GEE_ENABLED` defaults to `false` because the
+portal can serve its persisted datasets without live Earth Engine calls.
+
+The pipeline has a separate image at
+`infrastructure/docker/pipeline.Dockerfile`. Run it as a scheduled job using
+the deployment platform's scheduler, mounting the same persistent data
+directory read-write and providing `REGIONS_SOURCE=local`, `GEE_ENABLED=true`,
+`GEE_PROJECT_ID`, and Earth Engine credentials through the platform's secret
+mechanism. The Compose stack does not schedule refreshes; configure that after
+choosing a host with a persistent shared volume and scheduled-job support.
+
 ### Historical backfill
 
 The ERA5 and CHIRPS jobs accept `--start-date` / `--end-date`. For big ranges, use the batch helper:
@@ -94,7 +140,11 @@ python -m data_pipeline.jobs.backfill_timeseries --start-year 2010 --end-year 20
 python -m data_pipeline.jobs.backfill_timeseries --datasets temperature --start-year 2014 --end-year 2014
 ```
 
-The helper reuses `download_temperature.py` and `download_rainfall.py`, keeping 30-day chunking to avoid GEE limits. Re-running overlapping years overwrites existing Parquet rows with fresh data.
+The helper reuses `download_temperature.py` and `download_rainfall.py`, keeping
+30-day chunks to stay below Earth Engine response limits. Temperature exports
+omit district geometries because the Parquet time series needs only feature
+properties. Re-running overlapping years overwrites existing Parquet rows with
+fresh data.
 
 ### MODIS NDVI / VCI
 

@@ -222,6 +222,7 @@ export const MonitoringMatrix = ({
   const [allTableRows, setAllTableRows] = useState<TableRow[]>([]);
   const [tableLoading, setTableLoading] = useState(true);
   const [tableError, setTableError] = useState<string>();
+  const [tableReloadKey, setTableReloadKey] = useState(0);
   const [activeType, setActiveType] = useState<ProblemType>("drought");
   const [showAllDistricts, setShowAllDistricts] = useState(false);
   const [snapshotDateByVar, setSnapshotDateByVar] = useState<Record<string, string>>({});
@@ -320,6 +321,7 @@ export const MonitoringMatrix = ({
     activeProvinceId,
     selectedRegion?.level,
     provinceNameById,
+    tableReloadKey,
   ]);
 
   const types: ProblemType[] = ["drought", "heat", "veg", "cold"];
@@ -430,7 +432,20 @@ export const MonitoringMatrix = ({
         {tableLoading ? (
           <p className="mt-4 text-sm text-gray-600 dark:text-slate-300">Loading monitoring…</p>
         ) : tableError ? (
-          <p className="mt-4 text-sm text-rose-700 dark:text-rose-300">{tableError}</p>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <p className="text-sm text-rose-700 dark:text-rose-300">{tableError}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setTableError(undefined);
+                setTableReloadKey((key) => key + 1);
+                if (!explore.options?.districts) void explore.loadOptions();
+              }}
+              className="h-9 rounded-xl border border-rose-200 bg-white px-3 text-sm font-semibold text-rose-800 hover:bg-rose-50 dark:border-rose-500/30 dark:bg-slate-950 dark:text-rose-200 dark:hover:bg-rose-500/10"
+            >
+              Retry
+            </button>
+          </div>
         ) : needsAttentionCount === 0 && !showAllDistricts ? (
           <div className="mt-4 rounded-2xl border border-dashed border-emerald-200 bg-emerald-50/40 p-10 text-center dark:border-emerald-500/20 dark:bg-emerald-500/10">
             <p className="text-xl font-extrabold text-emerald-900 dark:text-emerald-100">ALL CLEAR</p>
