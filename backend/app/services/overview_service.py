@@ -19,7 +19,6 @@ from app.schemas.overview import (  # pylint: disable=import-error
 )
 from app.services import region_service, timeseries_service  # pylint: disable=import-error
 
-AVERAGE_DISTRICT_POP = 1_200_000
 ALERT_PRIORITY = {"critical": 0, "high": 1, "watch": 2, "normal": 3}
 
 def _district_metadata() -> pd.DataFrame:
@@ -72,16 +71,12 @@ def _classify_alert(row: pd.Series) -> Tuple[str, Optional[str], Optional[str]]:
         return "critical", "drought", f"VCI {vci:.0f}"
     if rainfall is not None and rainfall >= 50:
         return "high", "flood_watch", f"Rain {rainfall:.1f} mm"
-    if rainfall is not None and rainfall <= 1:
-        return "high", "water_shortage", f"Rain {rainfall:.1f} mm"
     if temp is not None and temp >= 40:
         return "high", "heat_wave", f"Temp {temp:.1f}°C"
     if vci is not None and vci <= 40:
         return "high", "vegetation_stress", f"VCI {vci:.0f}"
     if temp is not None and temp >= 37:
         return "watch", "elevated_temps", f"Temp {temp:.1f}°C"
-    if rainfall is not None and rainfall <= 5:
-        return "watch", "low_rainfall", f"Rain {rainfall:.1f} mm"
     if vci is not None and vci <= 55:
         return "watch", "vegetation_watch", f"VCI {vci:.0f}"
     return "normal", None, None
@@ -506,6 +501,19 @@ def _recommendations(overall_severity: str, primary_issue: str) -> List[str]:
     return ["Maintain situational monitoring", "Share updates with provincial focal persons"]
 
 
+def _affected_population(alerts_df: pd.DataFrame) -> int:
+    """Sum census population for districts that are not in the normal bucket."""
+    flagged = alerts_df.loc[alerts_df["alert_level"] != "normal", "district_id"].astype(str)
+    demographics = region_service.get_all_demographics().get("districts", {})
+    total = 0
+    for district_id in flagged:
+        record = demographics.get(district_id) or {}
+        population = record.get("population")
+        if isinstance(population, (int, float)):
+            total += int(population)
+    return total
+
+
 def get_ai_brief_payload(target_date: Optional[date_type] = None) -> AIBriefResponse:
     alerts_df = _build_alert_frame(target_date)
     summary = {
@@ -519,7 +527,7 @@ def get_ai_brief_payload(target_date: Optional[date_type] = None) -> AIBriefResp
     top_alert = _select_top_alert(alerts_df)
     primary_issue = top_alert.alert_type if top_alert is not None else "stability"
     narrative = _compose_narrative(summary, temp_metric, rain_metric, top_alert, severity)
-    affected = int((alerts_df["alert_level"] != "normal").sum()) * AVERAGE_DISTRICT_POP
+    affected = _affected_population(alerts_df)
 
     return AIBriefResponse(
         narrative=narrative,

@@ -84,10 +84,10 @@ const DATASET_CARDS = [
     resolution: "Monthly",
     coverage: "1981–present (as configured)",
     update: "Monthly (within 5 days of month end)",
-    sampleVariableId: "spi_3",
+    sampleVariableId: "spi3",
     variables: [
-      "spi_3 / spi_6 / spi_12 – Standardized Precip Index",
-      "spei_6 – Standardized Precip Evap Index",
+      "spi3 / spi6 / spi12 – Standardized Precip Index",
+      "spei6 – Standardized Precip Evap Index",
     ],
     processing: [
       "Computed from district aggregates",
@@ -274,7 +274,7 @@ export const DataDocsPage = () => {
   const apiBaseUrl = apiConfig.baseURL;
   const examplePayload = {
     district_id: districtId,
-    variable_id: "spi_3",
+    variable_id: "spi3",
     start_date: "2024-01-01",
     end_date: "2024-12-31",
   };
@@ -706,7 +706,7 @@ export const DataDocsPage = () => {
                     <button
                       type="button"
                       className="button-secondary"
-                      onClick={() => openApiResponse("spi_3")}
+                      onClick={() => openApiResponse("spi3")}
                     >
                       Open API result
                     </button>
@@ -819,18 +819,18 @@ export const DataDocsPage = () => {
                   <button
                     type="button"
                     className="button-secondary"
-                    onClick={() => downloadSnapshot("spi_3", "spi_3", "csv")}
-                    disabled={downloadLoading === "spi_3-csv"}
+                    onClick={() => downloadSnapshot("spi3", "spi3", "csv")}
+                    disabled={downloadLoading === "spi3-csv"}
                   >
-                    {downloadLoading === "spi_3-csv" ? "Preparing…" : "CSV"}
+                    {downloadLoading === "spi3-csv" ? "Preparing…" : "CSV"}
                   </button>
                   <button
                     type="button"
                     className="button-secondary"
-                    onClick={() => downloadSnapshot("spi_3", "spi_3", "json")}
-                    disabled={downloadLoading === "spi_3-json"}
+                    onClick={() => downloadSnapshot("spi3", "spi3", "json")}
+                    disabled={downloadLoading === "spi3-json"}
                   >
-                    {downloadLoading === "spi_3-json" ? "Preparing…" : "JSON"}
+                    {downloadLoading === "spi3-json" ? "Preparing…" : "JSON"}
                   </button>
                 </div>
               </article>

@@ -386,12 +386,24 @@ export const SpatialModule = ({
   const mapContainer = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const popupRef = useRef<maplibregl.Popup | null>(null);
+  const [districtCard, setDistrictCard] = useState<{
+    districtId: string;
+    name: string;
+    province: string;
+    metricName: string;
+    unit?: string;
+    value?: number;
+    label?: string;
+    date: string;
+    population?: number;
+    areaSqkm?: number;
+    density: number | null;
+  } | null>(null);
   const variableNameRef = useRef(variableName);
   const variableUnitRef = useRef(variableUnit);
   const onOpenModalRef = useRef(onOpenModal);
   const onMapReadyRef = useRef(onMapReady);
   const onVectorDataReadyRef = useRef(onVectorDataReady);
-  const selectedRegionRef = useRef<any>(null);
   const [mapReady, setMapReady] = useState(false);
   const [mapInitError, setMapInitError] = useState<string | null>(null);
   const [styleVersion, setStyleVersion] = useState(0);
@@ -591,6 +603,14 @@ export const SpatialModule = ({
     mergedBoundaries?: object;
     selectedRegion?: SelectedRegion;
   }>({});
+  const geoVersionRef = useRef(0);
+  const appliedGeoVersionRef = useRef(-1);
+  const seenGeoRef = useRef<object | undefined>(undefined);
+  if (seenGeoRef.current !== enrichedGeoJSON) {
+    seenGeoRef.current = enrichedGeoJSON;
+    geoVersionRef.current += 1;
+  }
+  latestDataRef.current = { enrichedGeoJSON, mergedBoundaries, selectedRegion: resolvedRegion };
 
   useEffect(() => {
     latestDataRef.current = { enrichedGeoJSON, mergedBoundaries, selectedRegion: resolvedRegion };
@@ -681,23 +701,36 @@ export const SpatialModule = ({
     const regionFilter = buildRegionFilter(region);
     
     if (map.getLayer(OUTLINE_LAYER_ID)) {
-      const showOutlines = region?.level === "district";
-      map.setLayoutProperty(OUTLINE_LAYER_ID, "visibility", showOutlines ? "visible" : "none");
-      if (showOutlines) {
-        map.setFilter(OUTLINE_LAYER_ID, regionFilter);
-        map.setPaintProperty(OUTLINE_LAYER_ID, "line-color", "#f97316");
-        map.setPaintProperty(OUTLINE_LAYER_ID, "line-opacity", 1);
-        map.setPaintProperty(OUTLINE_LAYER_ID, "line-width", 3.5);
+      const selectedCode = region?.level === "district" ? region.code ?? "" : "";
+      const outlineFilter = contextFilter ?? (region?.level === "district" ? regionFilter : null);
+      if (outlineFilter) {
+        map.setLayoutProperty(OUTLINE_LAYER_ID, "visibility", "visible");
+        map.setFilter(OUTLINE_LAYER_ID, outlineFilter);
+        map.setPaintProperty(OUTLINE_LAYER_ID, "line-color", [
+          "case",
+          ["==", ["get", "district_id"], selectedCode],
+          "#f97316",
+          "#1e293b",
+        ]);
+        map.setPaintProperty(OUTLINE_LAYER_ID, "line-opacity", [
+          "case",
+          ["==", ["get", "district_id"], selectedCode],
+          1,
+          0.7,
+        ]);
+        map.setPaintProperty(OUTLINE_LAYER_ID, "line-width", [
+          "case",
+          ["==", ["get", "district_id"], selectedCode],
+          3.5,
+          1.1,
+        ]);
       } else {
-        map.setPaintProperty(OUTLINE_LAYER_ID, "line-color", "#334155");
-        map.setPaintProperty(OUTLINE_LAYER_ID, "line-opacity", 0.3);
-        map.setPaintProperty(OUTLINE_LAYER_ID, "line-width", 0.6);
+        map.setLayoutProperty(OUTLINE_LAYER_ID, "visibility", "none");
       }
     }
 
     const noMatchBoundary: ExpressionSpecification = ["==", ["get", "province_id"], ""];
     let selectionBorderFilter: ExpressionSpecification = noMatchBoundary;
-    let selectionBorderSource = PAK_BOUNDARY_SOURCE;
     let selectionBorderLayerIds = [SELECTION_GLOW_ID, HIGHLIGHT_LAYER_ID];
     
     if (region?.level === "province") {
@@ -707,9 +740,7 @@ export const SpatialModule = ({
         ["==", ["get", "province_id"], region.code ?? ""],
       ];
     } else if (region?.level === "district") {
-      selectionBorderFilter = ["==", ["get", "district_id"], region.code ?? ""];
-      selectionBorderSource = SOURCE_ID;
-      selectionBorderLayerIds = [OUTLINE_LAYER_ID]; 
+      selectionBorderLayerIds = [];
     }
 
     for (const layerId of selectionBorderLayerIds) {
@@ -867,9 +898,21 @@ export const SpatialModule = ({
       // Instead, actively monitor and aggressively restore thematic layers if maplibre's engine dumps them during a basemap transition.
       const watcher = setInterval(() => {
         if (!map.isStyleLoaded()) return;
-        if (!map.getSource(SOURCE_ID) || !map.getLayer(FILL_LAYER_ID)) {
+        const missingLayers = !map.getSource(SOURCE_ID) || !map.getLayer(FILL_LAYER_ID);
+        if (missingLayers) {
           injectCustomLayers(map);
         }
+        const latest = latestDataRef.current;
+        const version = geoVersionRef.current;
+        if (!latest.enrichedGeoJSON || appliedGeoVersionRef.current === version) return;
+        const source = map.getSource(SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+        if (!source) return;
+        source.setData(latest.enrichedGeoJSON as GeoJSONFeatureCollection);
+        const boundsSource = map.getSource(PAK_BOUNDARY_SOURCE) as maplibregl.GeoJSONSource | undefined;
+        if (boundsSource && latest.mergedBoundaries) {
+          boundsSource.setData(latest.mergedBoundaries as GeoJSONFeatureCollection);
+        }
+        appliedGeoVersionRef.current = version;
       }, 200);
 
       mapRef.current = map;
@@ -892,31 +935,56 @@ export const SpatialModule = ({
 
 
 
-  // Standard React effect to update data sources and styles when props change (only if style is loaded)
+  // Apply choropleth colors once the style is ready. A load that arrives
+  // while the style is still settling used to be dropped, so the default
+  // measure stayed grey until the user changed the dropdown.
   useEffect(() => {
     if (!mapReady || !mapRef.current || !enrichedGeoJSON) return;
     const map = mapRef.current;
-    if (!map.isStyleLoaded()) return;
+    let cancelled = false;
 
-    const existingSource = map.getSource(SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
-    if (existingSource) {
-      existingSource.setData(enrichedGeoJSON as GeoJSONFeatureCollection);
-      const boundsSource = map.getSource(PAK_BOUNDARY_SOURCE) as maplibregl.GeoJSONSource | undefined;
-      if (boundsSource) boundsSource.setData(mergedBoundaries as GeoJSONFeatureCollection);
-    } else {
-      injectCustomLayers(map);
+    const apply = () => {
+      if (cancelled || !map.isStyleLoaded()) return false;
+
+      const existingSource = map.getSource(SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+      if (existingSource) {
+        existingSource.setData(enrichedGeoJSON as GeoJSONFeatureCollection);
+        const boundsSource = map.getSource(PAK_BOUNDARY_SOURCE) as maplibregl.GeoJSONSource | undefined;
+        if (boundsSource && mergedBoundaries) {
+          boundsSource.setData(mergedBoundaries as GeoJSONFeatureCollection);
+        }
+      } else {
+        injectCustomLayers(map);
+      }
+
+      if (map.getLayer(CHART_HIGHLIGHT_LAYER_ID)) {
+        map.setPaintProperty(CHART_HIGHLIGHT_LAYER_ID, "line-opacity", [
+          "case",
+          ["==", ["get", "district_id"], highlightDistrictId || ""],
+          1,
+          0,
+        ]);
+      }
+
+      applyFilters(map, resolvedRegion);
+      appliedGeoVersionRef.current = geoVersionRef.current;
+      return true;
+    };
+
+    if (apply()) {
+      return () => {
+        cancelled = true;
+      };
     }
 
-    if (map.getLayer(CHART_HIGHLIGHT_LAYER_ID)) {
-      map.setPaintProperty(CHART_HIGHLIGHT_LAYER_ID, "line-opacity", [
-        "case",
-        ["==", ["get", "district_id"], highlightDistrictId || ""],
-        1,
-        0,
-      ]);
-    }
-
-    applyFilters(map, resolvedRegion);
+    const retry = () => {
+      if (apply()) map.off("idle", retry);
+    };
+    map.on("idle", retry);
+    return () => {
+      cancelled = true;
+      map.off("idle", retry);
+    };
   }, [enrichedGeoJSON, mapReady, resolvedRegion, choroplethStats, variableId, mergedBoundaries, highlightDistrictId]);
 
   // Handle bounds shifting separately (Zoom-to-region logic)
@@ -924,7 +992,7 @@ export const SpatialModule = ({
     if (!mapReady || !mapRef.current) return;
     const map = mapRef.current;
 
-    const performZoom = () => {
+    const performZoom = (duration = 700) => {
       // If we have a specific region to zoom to
       if (resolvedRegion && resolvedRegion.code) {
         if (!enrichedGeoJSON) return;
@@ -933,12 +1001,21 @@ export const SpatialModule = ({
         const features = (enrichedGeoJSON as any).features;
         let found = false;
 
+        const selectedFeature = features.find((f: any) => {
+          const props = f.properties || {};
+          return resolvedRegion.level === "district"
+            ? String(props.district_id) === String(resolvedRegion.code)
+            : String(props.province_id) === String(resolvedRegion.code);
+        });
+        const provinceId = selectedFeature?.properties?.province_id;
+
         features.forEach((f: any) => {
           const props = f.properties || {};
-          const isMatch = (resolvedRegion.level === "district" && String(props.district_id) === String(resolvedRegion.code)) ||
-                          (resolvedRegion.level === "province" && String(props.province_id) === String(resolvedRegion.code));
-          
-          if (isMatch && f.geometry?.coordinates) {
+          const inView = resolvedRegion.level === "district"
+            ? provinceId != null && String(props.province_id) === String(provinceId)
+            : String(props.province_id) === String(resolvedRegion.code);
+
+          if (inView && f.geometry?.coordinates) {
             extendBounds(bounds, f.geometry.coordinates);
             found = true;
           }
@@ -946,27 +1023,49 @@ export const SpatialModule = ({
         
         if (found && !bounds.isEmpty()) {
           map.fitBounds(bounds, { 
-            padding: resolvedRegion.level === "district" ? 80 : 40, 
-            duration: 1000,
-            maxZoom: resolvedRegion.level === "district" ? 9 : 7
+            padding: { top: 36, right: 36, bottom: 88, left: 36 },
+            duration,
+            maxZoom: 8,
           });
           return;
         }
       }
 
-      // Default: National fit if no specific region or region not found
+      // Fill the map window with Pakistan. A short wide canvas used to cap this
+      // at zoom 5.2, which left the districts too small to read.
       if (nationalBounds) {
         map.fitBounds(nationalBounds, {
-          padding: { top: 70, right: 70, bottom: 70, left: 70 },
-          duration: 1000,
-          maxZoom: 5.2,
+          padding: { top: 36, right: 36, bottom: 88, left: 36 },
+          duration,
         });
       }
     };
 
-    // Debounce or slightly delay to ensure sources/layers are settled if needed, 
-    // but usually mapReady covers it.
     performZoom();
+
+    const container = map.getContainer();
+    let frame = 0;
+    let lastW = 0;
+    let lastH = 0;
+    const observer = new ResizeObserver(() => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        const width = container.clientWidth;
+        const height = container.clientHeight;
+        if (width < 20 || height < 20) return;
+        if (Math.abs(width - lastW) < 8 && Math.abs(height - lastH) < 8) return;
+        lastW = width;
+        lastH = height;
+        map.resize();
+        performZoom(0);
+      });
+    });
+    observer.observe(container);
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, [mapReady, nationalBounds, resolvedRegion, enrichedGeoJSON]);
 
   useEffect(() => {
@@ -975,18 +1074,26 @@ export const SpatialModule = ({
 
     const clickHandler = (event: maplibregl.MapLayerMouseEvent) => {
       const feature = event.features?.[0];
-      const districtId = feature?.properties?.district_id;
-      const dataId = feature?.properties?.data_id;
-      const provinceId = feature?.properties?.province_id
-        ? String(feature.properties.province_id)
-        : undefined;
-      const provinceName = feature?.properties?.province_name
-        ? String(feature.properties.province_name)
-        : undefined;
-      
-      // Only show popup if region is already selected from dropdown
-      if (districtId && selectedRegionRef.current) {
-        const props: any = feature?.properties ?? {};
+      const props: any = feature?.properties ?? {};
+      const districtId = props.district_id ? String(props.district_id) : undefined;
+      const dataId =
+        props.data_id != null && String(props.data_id) !== "" && String(props.data_id) !== "null"
+          ? String(props.data_id)
+          : undefined;
+      const provinceId = props.province_id ? String(props.province_id) : undefined;
+      const provinceName = props.province_name ? String(props.province_name) : undefined;
+
+      if (districtId) {
+        if (provinceId) {
+          setActiveProvince(provinceId, provinceName);
+        }
+        setSelectedRegion({
+          level: "district",
+          code: districtId,
+          name: String(props.district_name ?? "District"),
+          data_id: dataId,
+        });
+
         const value =
           typeof props.metric_value === "number"
             ? props.metric_value
@@ -996,100 +1103,28 @@ export const SpatialModule = ({
         const label = props.metric_label as string | undefined;
         const date = props.metric_date ? new Date(props.metric_date).toLocaleDateString() : "—";
         
-        // Clear existing popup
         if (popupRef.current) {
           popupRef.current.remove();
           popupRef.current = null;
         }
-        
-        const popup = new maplibregl.Popup({ 
-          closeButton: false,
-          className: 'spatial-map-popup',
-          anchor: 'bottom'
-        });
-        const container = document.createElement("div");
-        container.className = "spatial-popup";
-        const name = variableNameRef.current;
-        const unit = variableUnitRef.current;
 
-        // Get demographics data for this district
         const demographics = demographicsRef.current?.districts?.[String(districtId)];
         const population = demographics?.population;
         const areaSqkm = demographics?.area_sqkm;
         const density = population && areaSqkm ? Math.round(population / areaSqkm) : null;
 
-        // Format population with commas
-        const formatPopulation = (num: number) => num.toLocaleString();
-        const formatArea = (num: number) => num.toLocaleString();
-
-        container.innerHTML = `
-          <div class="spatial-popup__header">
-            <div class="spatial-popup__title">${props.district_name ?? "District"}</div>
-            <div class="spatial-popup__subtitle">${provinceName ?? "Pakistan"}</div>
-          </div>
-          <div class="spatial-popup__content">
-            <div class="spatial-popup__metric">
-              <div class="spatial-popup__metric-label">${name ?? "Value"}</div>
-              <div class="spatial-popup__metric-value">
-                ${
-                  typeof value === "number"
-                    ? `<span class="spatial-popup__number">${value.toFixed(2)}</span>${unit ? `<span class="spatial-popup__unit">${unit}</span>` : ""}`
-                    : '<span class="spatial-popup__no-data">No data</span>'
-                }
-              </div>
-            </div>
-            <div class="spatial-popup__meta">
-              <div class="spatial-popup__meta-item">
-                <span class="spatial-popup__meta-label">Class</span>
-                <span class="spatial-popup__meta-value">${label ?? "—"}</span>
-              </div>
-              <div class="spatial-popup__meta-item">
-                <span class="spatial-popup__meta-label">Date</span>
-                <span class="spatial-popup__meta-value">${date}</span>
-              </div>
-            </div>
-            <div class="spatial-popup__divider"></div>
-            <div class="spatial-popup__stats">
-              <div class="spatial-popup__stat">
-                <div class="spatial-popup__stat-icon">👥</div>
-                <div class="spatial-popup__stat-content">
-                  <div class="spatial-popup__stat-label">Population</div>
-                  <div class="spatial-popup__stat-value">${population ? formatPopulation(population) : "—"}</div>
-                </div>
-              </div>
-              <div class="spatial-popup__stat">
-                <div class="spatial-popup__stat-icon">📏</div>
-                <div class="spatial-popup__stat-content">
-                  <div class="spatial-popup__stat-label">Area</div>
-                  <div class="spatial-popup__stat-value">${areaSqkm ? `${formatArea(areaSqkm)} km²` : "—"}</div>
-                </div>
-              </div>
-              <div class="spatial-popup__stat">
-                <div class="spatial-popup__stat-icon">📊</div>
-                <div class="spatial-popup__stat-content">
-                  <div class="spatial-popup__stat-label">Density</div>
-                  <div class="spatial-popup__stat-value">${density ? `${density}/km²` : "—"}</div>
-                </div>
-              </div>
-            </div>
-          </div>
-          <button class="spatial-popup__action" type="button">
-            <span class="spatial-popup__action-icon">📈</span>
-            <span class="spatial-popup__action-text">View time-series</span>
-          </button>
-        `;
-        container
-          .querySelector(".spatial-popup__action")
-          ?.addEventListener("click", () => onOpenModalRef.current?.(String(districtId)));
-        popup.setLngLat(event.lngLat).setDOMContent(container).addTo(map);
-        popupRef.current = popup;
-      } else if (provinceId && selectedRegion?.level === "province") {
-        // Handle province click when province is selected
-        setActiveProvince(provinceId, provinceName);
-        setSelectedRegion({
-          level: "province",
-          code: provinceId,
-          name: provinceName ?? "Province",
+        setDistrictCard({
+          districtId: String(districtId),
+          name: String(props.district_name ?? "District"),
+          province: provinceName ?? "Pakistan",
+          metricName: variableNameRef.current ?? "Value",
+          unit: variableUnitRef.current,
+          value: typeof value === "number" && Number.isFinite(value) ? value : undefined,
+          label,
+          date,
+          population,
+          areaSqkm,
+          density,
         });
       }
     };
@@ -1101,7 +1136,7 @@ export const SpatialModule = ({
     return () => {
       map.off("click", FILL_LAYER_ID, clickHandler as any);
     };
-  }, [mapReady, selectedRegion, setSelectedRegion, setActiveProvince]);
+  }, [mapReady, setSelectedRegion, setActiveProvince]);
 
   useEffect(() => {
     if (!mapReady || !mapRef.current) return;
@@ -1275,8 +1310,81 @@ export const SpatialModule = ({
           </div>
         )}
       </div>
-      {/* Spatial Statistics Panel — outside the map canvas div */}
-      {resolvedRegion && (
+      {districtCard ? (
+        <div className="spatial-district-card" role="dialog" aria-label={`${districtCard.name} details`}>
+          <div className="spatial-popup">
+            <div className="spatial-popup__header">
+              <div>
+                <div className="spatial-popup__title">{districtCard.name}</div>
+                <div className="spatial-popup__subtitle">{districtCard.province}</div>
+              </div>
+              <button type="button" className="spatial-district-card__close" onClick={() => setDistrictCard(null)} aria-label="Close district details">
+                ×
+              </button>
+            </div>
+            <div className="spatial-popup__content">
+              <div className="spatial-popup__metric">
+                <div className="spatial-popup__metric-label">{districtCard.metricName}</div>
+                <div className="spatial-popup__metric-value">
+                  {typeof districtCard.value === "number" ? (
+                    <>
+                      <span className="spatial-popup__number">{districtCard.value.toFixed(2)}</span>
+                      {districtCard.unit ? <span className="spatial-popup__unit">{districtCard.unit}</span> : null}
+                    </>
+                  ) : (
+                    <span className="spatial-popup__no-data">No data</span>
+                  )}
+                </div>
+              </div>
+              <div className="spatial-popup__meta">
+                <div className="spatial-popup__meta-item">
+                  <span className="spatial-popup__meta-label">Class</span>
+                  <span className="spatial-popup__meta-value">{districtCard.label ?? "—"}</span>
+                </div>
+                <div className="spatial-popup__meta-item">
+                  <span className="spatial-popup__meta-label">Date</span>
+                  <span className="spatial-popup__meta-value">{districtCard.date}</span>
+                </div>
+              </div>
+              <div className="spatial-popup__divider" />
+              <div className="spatial-popup__stats">
+                <div className="spatial-popup__stat">
+                  <div className="spatial-popup__stat-icon">👥</div>
+                  <div className="spatial-popup__stat-content">
+                    <div className="spatial-popup__stat-label">Population</div>
+                    <div className="spatial-popup__stat-value">{districtCard.population ? districtCard.population.toLocaleString() : "—"}</div>
+                  </div>
+                </div>
+                <div className="spatial-popup__stat">
+                  <div className="spatial-popup__stat-icon">📏</div>
+                  <div className="spatial-popup__stat-content">
+                    <div className="spatial-popup__stat-label">Area</div>
+                    <div className="spatial-popup__stat-value">{districtCard.areaSqkm ? `${districtCard.areaSqkm.toLocaleString()} km²` : "—"}</div>
+                  </div>
+                </div>
+                <div className="spatial-popup__stat">
+                  <div className="spatial-popup__stat-icon">📊</div>
+                  <div className="spatial-popup__stat-content">
+                    <div className="spatial-popup__stat-label">Density</div>
+                    <div className="spatial-popup__stat-value">{districtCard.density ? `${districtCard.density}/km²` : "—"}</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <button
+              className="spatial-popup__action"
+              type="button"
+              onClick={() => onOpenModalRef.current?.(districtCard.districtId)}
+            >
+              <span className="spatial-popup__action-icon">📈</span>
+              <span className="spatial-popup__action-text">View time-series</span>
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {/* The full-bleed map fills a fixed, overflow-hidden frame. This panel is a
+          normal-flow sibling, so mounting it there collapses the map canvas. */}
+      {!fullBleed && resolvedRegion && (
         <SpatialStatsPanel
           selectedRegion={resolvedRegion}
           climateData={snapshots?.snapshots || []}

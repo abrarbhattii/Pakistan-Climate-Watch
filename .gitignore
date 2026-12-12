@@ -2,6 +2,11 @@
 node_modules/
 .env
 *.pyc
+.venv
+.venv/*
+
+frontend/dist/*
+frontend/dist/
 
 # Track datasets; keep local caches and temporary backups out of Git.
 data/cache/

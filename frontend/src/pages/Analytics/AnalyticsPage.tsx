@@ -25,8 +25,7 @@ import type {
   TimeSeriesPoint,
   VariableOption,
 } from "../../types/timeseries";
-import { BarChart3, Map as MapIcon } from "lucide-react";
-import { SpatialModule } from "../../components/dashboard/SpatialModule";
+import { BarChart3, Check, ChevronDown } from "lucide-react";
 import "./AnalyticsPage.css";
 
 type TabId =
@@ -228,6 +227,88 @@ const rankLabel = (variableId: string) => {
     : "Ranked by intensity (highest values first).";
 };
 
+type AnalyticsChoice = { value: string; label: string };
+
+const AnalyticsSelect = ({
+  value,
+  options,
+  placeholder = "Select…",
+  disabled,
+  onChange,
+  ariaLabel,
+}: {
+  value: string;
+  options: AnalyticsChoice[];
+  placeholder?: string;
+  disabled?: boolean;
+  onChange: (value: string) => void;
+  ariaLabel?: string;
+}) => {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const selected = options.find((option) => option.value === value);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocMouseDown = (event: MouseEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDocMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div ref={rootRef} className="analytics-select">
+      <button
+        type="button"
+        disabled={disabled}
+        className="analytics-select__trigger"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={ariaLabel}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span className="min-w-0 flex-1 truncate">{selected?.label ?? placeholder}</span>
+        <ChevronDown className="h-4 w-4 shrink-0" />
+      </button>
+      {open ? (
+        <div className="analytics-select__menu" role="listbox">
+          <div className="analytics-select__list">
+            {options.length === 0 ? (
+              <div className="analytics-select__empty">{disabled ? "Disabled" : "No options"}</div>
+            ) : (
+              options.map((option) => {
+                const active = option.value === value;
+                return (
+                  <button
+                    key={option.value || option.label}
+                    type="button"
+                    className={active ? "analytics-select__option is-active" : "analytics-select__option"}
+                    onClick={() => {
+                      onChange(option.value);
+                      setOpen(false);
+                    }}
+                  >
+                    <span className="truncate">{option.label}</span>
+                    {active ? <Check className="h-3.5 w-3.5 shrink-0" /> : null}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
 const TabBar = ({
   items,
   value,
@@ -267,9 +348,6 @@ const TabBar = ({
 export const AnalyticsPage = () => {
   const explore = useExploreState();
   const [activeTab, setActiveTab] = useState<TabId>("timeseries");
-  const scrollToAnalysisRef = useRef(false);
-  const [viewMode, setViewMode] = useState<"graph" | "map">("graph");
-  const [mapDate, setMapDate] = useState<string>("");
   const [rangePreset, setRangePreset] = useState<RangePreset>("1y");
   const [variableId, setVariableId] = useState<string>("");
   const [compareVariableId, setCompareVariableId] = useState<string>("");
@@ -527,15 +605,6 @@ export const AnalyticsPage = () => {
     () => computeTrendPerYear(sortedSingleSeries),
     [sortedSingleSeries],
   );
-  const singleRangeLabel = useMemo(() => {
-    if (rangePreset !== "all") {
-      return startDate ? `${startDate} → ${endDate}` : `All data → ${endDate}`;
-    }
-    if (!sortedSingleSeries.length) return "All data";
-    const first = sortedSingleSeries[0].date;
-    const last = sortedSingleSeries[sortedSingleSeries.length - 1].date;
-    return `${first} → ${last}`;
-  }, [rangePreset, startDate, endDate, sortedSingleSeries]);
 
   const compareChartData = useMemo(() => {
     const map = new Map<string, Record<string, number | string>>();
@@ -810,7 +879,6 @@ export const AnalyticsPage = () => {
   };
 
   const snapshotLayer = useSnapshotLayer(rankingVariableId, rankingDate || undefined);
-  const timeseriesSnapshotLayer = useSnapshotLayer(variableId, mapDate || undefined);
 
   const rankedRows = useMemo(() => {
     const direction = severityDirection(rankingVariableId);
@@ -1203,41 +1271,69 @@ export const AnalyticsPage = () => {
     }
   };
 
-  const selectAnalysisSection = (tabId: TabId) => {
-    const scrollToSection = () => {
-      document.getElementById(`analytics-section-${tabId}`)?.scrollIntoView({
-        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
-        block: "start",
-      });
-    };
+  const addsDistrict = activeTab === "compare" || activeTab === "export";
+  const stripVariableId =
+    activeTab === "compare"
+      ? compareVariableId
+      : activeTab === "temporal"
+        ? temporalVariableId
+        : activeTab === "rankings"
+          ? rankingVariableId
+          : activeTab === "correlation"
+            ? correlationVarA
+            : activeTab === "seasonal"
+              ? seasonalVariableId
+              : activeTab === "export"
+                ? ""
+                : variableId;
 
-    if (tabId === activeTab) {
-      scrollToSection();
-      return;
-    }
-    scrollToAnalysisRef.current = true;
-    setActiveTab(tabId);
+  const setStripVariable = (id: string) => {
+    if (activeTab === "compare") setCompareVariableId(id);
+    else if (activeTab === "temporal") setTemporalVariableId(id);
+    else if (activeTab === "rankings") setRankingVariableId(id);
+    else if (activeTab === "correlation") setCorrelationVarA(id);
+    else if (activeTab === "seasonal") setSeasonalVariableId(id);
+    else if (activeTab === "export") addExportVariable(id);
+    else setVariableId(id);
   };
 
-  useEffect(() => {
-    if (!scrollToAnalysisRef.current) return;
-    scrollToAnalysisRef.current = false;
-    document.getElementById(`analytics-section-${activeTab}`)?.scrollIntoView({
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
-      block: "start",
-    });
-  }, [activeTab]);
+  const selectedChips =
+    activeTab === "compare"
+      ? compareDistrictIds.map((id) => ({
+          key: `district-${id}`,
+          label: districtMap.get(id)?.district_name ?? id,
+          remove: () => removeCompareDistrict(id),
+        }))
+      : activeTab === "export"
+        ? [
+            ...exportDistrictIds.map((id) => ({
+              key: `district-${id}`,
+              label: districtMap.get(id)?.district_name ?? id,
+              remove: () => removeExportDistrict(id),
+            })),
+            ...exportVariableIds.map((id) => ({
+              key: `variable-${id}`,
+              label: variableOptions.find((option) => option.id === id)?.name ?? id,
+              remove: () => removeExportVariable(id),
+            })),
+          ]
+        : [];
+
+  const provinceName =
+    provinces.find((province) => String(province.province_id) === provinceId)?.province_name ??
+    "All provinces";
 
   return (
     <DashboardShell pageTitle="Analytics">
       <div className="analytics-page">
         <section className="analytics-intro module-card">
-          <p className="module-card__eyebrow">Climate analytics · Pakistan</p>
-          <h2>Explore climate patterns with confidence</h2>
-          <p className="analytics-intro__description">
-            Choose an analysis to understand how climate conditions change over time, differ between districts, and relate to one another.
-            Start with a location and climate measure, then use the results to explore a more focused question.
-          </p>
+          <div>
+            <p className="module-card__eyebrow">Climate analytics · Pakistan</p>
+            <h2>Explore climate patterns with confidence</h2>
+            <p className="analytics-intro__description">
+              See how climate conditions change over time, how districts differ, and how measures relate to one another.
+            </p>
+          </div>
           <div className="analytics-intro__steps" aria-label="How to use analytics">
             <span><b>1</b> Choose an analysis</span>
             <span><b>2</b> Select places or measures</span>
@@ -1245,149 +1341,123 @@ export const AnalyticsPage = () => {
           </div>
         </section>
 
-        <nav className="analytics-section-nav" aria-label="Choose an analysis">
-          {ANALYSIS_SECTIONS.map((tab, index) => (
-            <button
-              key={tab.id}
-              type="button"
-              className={`analytics-section-nav__item${activeTab === tab.id ? " analytics-section-nav__item--active" : ""}`}
-              onClick={() => selectAnalysisSection(tab.id)}
-              aria-current={activeTab === tab.id ? "step" : undefined}
-            >
-              <span className="analytics-section-nav__number">{String(index + 1).padStart(2, "0")}</span>
-              <span className="analytics-section-nav__text">
-                <strong>{tab.label}</strong>
-                <span>{tab.description}</span>
-              </span>
-              <span className="analytics-section-nav__arrow" aria-hidden="true">→</span>
-            </button>
-          ))}
-        </nav>
-
-        <section className="module-card analytics-range-panel" aria-label="Analysis time range">
-          <div>
-            <p className="module-card__eyebrow">Time range</p>
-            <p className="analytics-range-panel__hint">Choose how much historical data to include.</p>
+        <section className="analytics-controls" aria-label="Analysis controls">
+          <div className="analytics-controls__field">
+            <span>Analysis</span>
+            <AnalyticsSelect
+              value={activeTab}
+              ariaLabel="Analysis"
+              options={ANALYSIS_SECTIONS.map((section) => ({
+                value: section.id,
+                label: section.label,
+              }))}
+              onChange={(value) => setActiveTab(value as TabId)}
+            />
           </div>
-          <div className="analytics-range">
-            {activeTab !== "rankings" &&
-              activeTab !== "temporal" &&
-              RANGE_OPTIONS.map((option) => (
-                <button
-                  key={option.id}
-                  type="button"
-                  className={`chip ${rangePreset === option.id ? "chip--active" : ""}`}
-                  onClick={() => setRangePreset(option.id)}
-                >
-                  {option.label}
-                </button>
-              ))}
+
+          <div className="analytics-controls__field">
+            <span>Province</span>
+            <AnalyticsSelect
+              value={provinceId}
+              ariaLabel="Province"
+              options={[
+                { value: "", label: "All provinces" },
+                ...provinces.map((province) => ({
+                  value: String(province.province_id),
+                  label: province.province_name,
+                })),
+              ]}
+              onChange={setProvinceId}
+            />
+          </div>
+
+          <div className="analytics-controls__field">
+            <span>District</span>
+            <AnalyticsSelect
+              value={addsDistrict ? "" : districtId}
+              placeholder={addsDistrict ? "Add district" : "Select district"}
+              ariaLabel="District"
+              disabled={activeTab === "compare" && (compareLoading || compareDistrictIds.length >= 6)}
+              options={(addsDistrict
+                ? filteredDistricts.filter((district) => {
+                    const id = String(district.district_id);
+                    return activeTab === "compare"
+                      ? !compareDistrictIds.includes(id)
+                      : !exportDistrictIds.includes(id);
+                  })
+                : filteredDistricts
+              ).map((district) => ({
+                value: String(district.district_id),
+                label: district.district_name,
+              }))}
+              onChange={(value) => {
+                if (activeTab === "compare") addCompareDistrict(value);
+                else if (activeTab === "export") addExportDistrict(value);
+                else setDistrictId(value);
+              }}
+            />
+          </div>
+
+          {selectedChips.length > 0 ? (
+            <div className="analytics-controls__field analytics-controls__field--chips">
+              <span>Selected</span>
+              <div className="analytics-chips">
+                {selectedChips.map((chip) => (
+                  <button key={chip.key} type="button" className="chip chip--active" onClick={chip.remove}>
+                    {chip.label} ×
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="analytics-controls__field">
+            <span>{activeTab === "export" ? "Variables" : "Variable"}</span>
+            <AnalyticsSelect
+              value={activeTab === "export" ? "" : stripVariableId}
+              placeholder={activeTab === "export" ? "Add variable" : "Select variable"}
+              ariaLabel={activeTab === "export" ? "Variables" : "Variable"}
+              options={(activeTab === "export"
+                ? variableOptions.filter((option) => !exportVariableIds.includes(option.id))
+                : variableOptions
+              ).map((option) => ({ value: option.id, label: option.name }))}
+              onChange={setStripVariable}
+            />
+          </div>
+
+          {activeTab === "correlation" ? (
+            <div className="analytics-controls__field">
+              <span>Variable B</span>
+              <AnalyticsSelect
+                value={correlationVarB}
+                ariaLabel="Variable B"
+                options={variableOptions.map((option) => ({ value: option.id, label: option.name }))}
+                onChange={setCorrelationVarB}
+              />
+            </div>
+          ) : null}
+
+          <div className="analytics-controls__field">
+            <span>Time range</span>
+            <AnalyticsSelect
+              value={rangePreset}
+              ariaLabel="Time range"
+              options={RANGE_OPTIONS.map((option) => ({ value: option.id, label: option.label }))}
+              onChange={(value) => setRangePreset(value as RangePreset)}
+            />
           </div>
         </section>
 
         {activeTab === "timeseries" && (
-          <section id="analytics-section-timeseries" className="module-card analytics-card analytics-section" tabIndex={-1}>
-            <div className="dashboard-filters analytics-filters">
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">Province</span>
-                <select
-                  value={provinceId}
-                  onChange={(event) => setProvinceId(event.target.value)}
-                >
-                  <option value="">All provinces</option>
-                  {provinces.map((province) => (
-                    <option key={province.province_id} value={province.province_id}>
-                      {province.province_name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">District</span>
-                <select
-                  value={districtId}
-                  onChange={(event) => setDistrictId(event.target.value)}
-                >
-                  {filteredDistricts.map((district) => (
-                    <option key={district.district_id} value={district.district_id}>
-                      {district.district_name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">Variable</span>
-                <select
-                  value={variableId}
-                  onChange={(event) => setVariableId(event.target.value)}
-                >
-                  {variableOptions.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">Range</span>
-                <span className="analytics-range__value">
-                  {singleRangeLabel}
-                </span>
-              </div>
-            </div>
-
+          <section id="analytics-section-timeseries" className="module-card analytics-card analytics-section analytics-result" tabIndex={-1}>
             <div className="analytics-grid">
               <div className="analytics-main-column">
                 <TabBar
-                  items={[
-                    { value: "graph", label: "Graphs", icon: BarChart3 },
-                    { value: "map", label: "Maps", icon: MapIcon },
-                  ]}
-                  value={viewMode}
-                  onChange={setViewMode}
+                  items={[{ value: "graph", label: "Graph", icon: BarChart3 }]}
+                  value="graph"
+                  onChange={() => undefined}
                 />
 
-                {viewMode === "map" && (
-                  <>
-                    <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-3 dark:bg-slate-900/50">
-
-
-                      <div className="flex items-center gap-3">
-                        <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Date</span>
-                        <input
-                          type="date"
-                          value={mapDate || timeseriesSnapshotLayer.data?.resolved_date || ""}
-                          onChange={(e) => setMapDate(e.target.value)}
-                          className="h-8 rounded-lg border-none bg-white px-2 text-xs font-semibold shadow-sm focus:ring-2 focus:ring-primary-500 dark:bg-slate-800 dark:text-white"
-                        />
-                        <button 
-                          onClick={() => setMapDate("")}
-                          className="text-[11px] font-bold text-primary-600 hover:text-primary-700 dark:text-primary-400"
-                        >
-                          Reset to Latest
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="analytics-map-container" style={{ height: "480px", borderRadius: "16px", overflow: "hidden", border: "1px solid #e2e8f0", position: "relative", boxShadow: "0 4px 6px -1px rgb(0 0 0 / 0.05)" }}>
-                      <SpatialModule
-                        variableId={variableId}
-                        variableName={selectedVariable?.name ?? ""}
-                        variableUnit={selectedVariable?.unit}
-                        targetDate={timeseriesSnapshotLayer.data?.resolved_date ?? timeseriesSnapshotLayer.data?.latest_date}
-                        snapshots={timeseriesSnapshotLayer.data}
-                        snapshotsLoading={timeseriesSnapshotLayer.loading}
-                        snapshotsError={timeseriesSnapshotLayer.error}
-                        fullBleed={true}
-                        selectedProvinceId={provinceId}
-                        selectedDistrictId={districtId}
-                        highlightDistrictId={districtId}
-                      />
-                    </div>
-                  </>
-                )}
-
-                {viewMode === "graph" && (
                   <div className="analytics-chart">
                     {singleLoading ? (
                       <p className="analytics-muted">Loading time series…</p>
@@ -1413,7 +1483,6 @@ export const AnalyticsPage = () => {
                       </ResponsiveContainer>
                     )}
                   </div>
-                )}
               </div>
 
               <div className="analytics-stats">
@@ -1450,70 +1519,7 @@ export const AnalyticsPage = () => {
         )}
 
         {activeTab === "compare" && (
-          <section id="analytics-section-compare" className="module-card analytics-card analytics-section" tabIndex={-1}>
-            <div className="dashboard-filters analytics-filters">
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">Province</span>
-                <select
-                  value={provinceId}
-                  onChange={(event) => setProvinceId(event.target.value)}
-                >
-                  <option value="">All provinces</option>
-                  {provinces.map((province) => (
-                    <option key={province.province_id} value={province.province_id}>
-                      {province.province_name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">Variable</span>
-                <select
-                  value={compareVariableId}
-                  onChange={(event) => setCompareVariableId(event.target.value)}
-                >
-                  {variableOptions.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">Add district</span>
-                <select
-                  value={compareAddId}
-                  onChange={(event) => addCompareDistrict(event.target.value)}
-                  disabled={compareLoading || compareDistrictIds.length >= 6}
-                >
-                  <option value="">Select district</option>
-                  {filteredDistricts
-                    .filter((district) => !compareDistrictIds.includes(String(district.district_id)))
-                    .map((district) => (
-                      <option key={district.district_id} value={district.district_id}>
-                        {district.district_name}
-                      </option>
-                    ))}
-                </select>
-              </div>
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">Selected</span>
-                <div className="analytics-chips">
-                  {compareDistrictIds.map((id) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className="chip chip--active"
-                      onClick={() => removeCompareDistrict(id)}
-                      disabled={compareLoading}
-                    >
-                      {districtMap.get(id)?.district_name ?? id} ×
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
+          <section id="analytics-section-compare" className="module-card analytics-card analytics-section analytics-result" tabIndex={-1}>
             {compareLoading ? (
               <div className="analytics-skeleton">
                 <div className="analytics-skeleton__row" />
@@ -1594,7 +1600,7 @@ export const AnalyticsPage = () => {
 
         {activeTab === "temporal" && (
           <>
-            <section id="analytics-section-temporal" className="module-card analytics-card analytics-section" tabIndex={-1}>
+            <section id="analytics-section-temporal" className="module-card analytics-card analytics-section analytics-result" tabIndex={-1}>
               <header className="module-card__header">
                 <div>
                   <p className="module-card__eyebrow">Temporal</p>
@@ -1602,43 +1608,6 @@ export const AnalyticsPage = () => {
                   <p className="module-card__meta">Compare two time windows for one district.</p>
                 </div>
               </header>
-              <div className="dashboard-filters analytics-filters">
-                <div className="dashboard-filters__group">
-                  <span className="dashboard-filters__label">Province</span>
-                  <select value={provinceId} onChange={(event) => setProvinceId(event.target.value)}>
-                    <option value="">All provinces</option>
-                    {provinces.map((province) => (
-                      <option key={province.province_id} value={province.province_id}>
-                        {province.province_name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="dashboard-filters__group">
-                  <span className="dashboard-filters__label">District</span>
-                  <select value={districtId} onChange={(event) => setDistrictId(event.target.value)}>
-                    {filteredDistricts.map((district) => (
-                      <option key={district.district_id} value={district.district_id}>
-                        {district.district_name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="dashboard-filters__group">
-                  <span className="dashboard-filters__label">Variable</span>
-                  <select
-                    value={temporalVariableId}
-                    onChange={(event) => setTemporalVariableId(event.target.value)}
-                  >
-                    {variableOptions.map((option) => (
-                      <option key={option.id} value={option.id}>
-                        {option.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
               <div className="analytics-filters">
                 <div className="dashboard-filters__group">
                   <span className="dashboard-filters__label">Period A</span>
@@ -2066,49 +2035,19 @@ export const AnalyticsPage = () => {
         )}
 
         {activeTab === "rankings" && (
-          <section id="analytics-section-rankings" className="module-card analytics-card analytics-section" tabIndex={-1}>
-            <div className="dashboard-filters analytics-filters">
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">Province</span>
-                <select
-                  value={provinceId}
-                  onChange={(event) => setProvinceId(event.target.value)}
-                >
-                  <option value="">All provinces</option>
-                  {provinces.map((province) => (
-                    <option key={province.province_id} value={province.province_id}>
-                      {province.province_name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">Variable</span>
-                <select
-                  value={rankingVariableId}
-                  onChange={(event) => setRankingVariableId(event.target.value)}
-                >
-                  {variableOptions.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">Date</span>
+          <section id="analytics-section-rankings" className="module-card analytics-card analytics-section analytics-result" tabIndex={-1}>
+            <div className="analytics-result__meta">
+              <label>
+                <span>Snapshot date</span>
                 <input
                   type="date"
                   value={rankingDate}
                   onChange={(event) => setRankingDate(event.target.value)}
                 />
-              </div>
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">As of</span>
-                <span className="analytics-range__value">
-                  {rankingLabel ? format(new Date(rankingLabel), "MMM d, yyyy") : "Latest"}
-                </span>
-              </div>
+              </label>
+              <span className="analytics-range__value">
+                {rankingLabel ? format(new Date(rankingLabel), "MMM d, yyyy") : "Latest"}
+              </span>
             </div>
 
             {snapshotLayer.loading ? (
@@ -2151,63 +2090,7 @@ export const AnalyticsPage = () => {
         )}
 
         {activeTab === "correlation" && (
-          <section id="analytics-section-correlation" className="module-card analytics-card analytics-section" tabIndex={-1}>
-            <div className="dashboard-filters analytics-filters">
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">Province</span>
-                <select
-                  value={provinceId}
-                  onChange={(event) => setProvinceId(event.target.value)}
-                >
-                  <option value="">All provinces</option>
-                  {provinces.map((province) => (
-                    <option key={province.province_id} value={province.province_id}>
-                      {province.province_name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">District</span>
-                <select
-                  value={districtId}
-                  onChange={(event) => setDistrictId(event.target.value)}
-                >
-                  {filteredDistricts.map((district) => (
-                    <option key={district.district_id} value={district.district_id}>
-                      {district.district_name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">Variable A</span>
-                <select
-                  value={correlationVarA}
-                  onChange={(event) => setCorrelationVarA(event.target.value)}
-                >
-                  {variableOptions.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">Variable B</span>
-                <select
-                  value={correlationVarB}
-                  onChange={(event) => setCorrelationVarB(event.target.value)}
-                >
-                  {variableOptions.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
+          <section id="analytics-section-correlation" className="module-card analytics-card analytics-section analytics-result" tabIndex={-1}>
             {correlationLoading ? (
               <p className="analytics-muted">Loading correlation…</p>
             ) : correlationError ? (
@@ -2325,50 +2208,7 @@ export const AnalyticsPage = () => {
         )}
 
         {activeTab === "seasonal" && (
-          <section id="analytics-section-seasonal" className="module-card analytics-card analytics-section" tabIndex={-1}>
-            <div className="dashboard-filters analytics-filters">
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">Province</span>
-                <select
-                  value={provinceId}
-                  onChange={(event) => setProvinceId(event.target.value)}
-                >
-                  <option value="">All provinces</option>
-                  {provinces.map((province) => (
-                    <option key={province.province_id} value={province.province_id}>
-                      {province.province_name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">District</span>
-                <select
-                  value={districtId}
-                  onChange={(event) => setDistrictId(event.target.value)}
-                >
-                  {filteredDistricts.map((district) => (
-                    <option key={district.district_id} value={district.district_id}>
-                      {district.district_name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">Variable</span>
-                <select
-                  value={seasonalVariableId}
-                  onChange={(event) => setSeasonalVariableId(event.target.value)}
-                >
-                  {variableOptions.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
+          <section id="analytics-section-seasonal" className="module-card analytics-card analytics-section analytics-result" tabIndex={-1}>
             {seasonalLoading ? (
               <p className="analytics-muted">Loading seasonal summary…</p>
             ) : seasonalError ? (
@@ -2416,77 +2256,33 @@ export const AnalyticsPage = () => {
         )}
 
         {activeTab === "export" && (
-          <section id="analytics-section-export" className="module-card analytics-card analytics-section" tabIndex={-1}>
-            <div className="dashboard-filters analytics-filters">
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">Province</span>
-                <select
-                  value={provinceId}
-                  onChange={(event) => setProvinceId(event.target.value)}
-                >
-                  <option value="">All provinces</option>
-                  {provinces.map((province) => (
-                    <option key={province.province_id} value={province.province_id}>
-                      {province.province_name}
-                    </option>
-                  ))}
-                </select>
+          <section id="analytics-section-export" className="module-card analytics-card analytics-section analytics-result" tabIndex={-1}>
+            <div className="analytics-export">
+              <div>
+                <span>Province</span>
+                <strong>{provinceName}</strong>
               </div>
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">Districts</span>
-                <select
-                  value={exportAddDistrictId}
-                  onChange={(event) => addExportDistrict(event.target.value)}
-                >
-                  <option value="">Select district</option>
-                  {filteredDistricts
-                    .filter((district) => !exportDistrictIds.includes(String(district.district_id)))
-                    .map((district) => (
-                      <option key={district.district_id} value={district.district_id}>
-                        {district.district_name}
-                      </option>
-                    ))}
-                </select>
-                <div className="analytics-chips">
-                  {exportDistrictIds.map((id) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className="chip chip--active"
-                      onClick={() => removeExportDistrict(id)}
-                    >
-                      {districtMap.get(id)?.district_name ?? id} ×
-                    </button>
-                  ))}
-                </div>
+              <div>
+                <span>Districts</span>
+                <strong>
+                  {exportDistrictIds.length
+                    ? exportDistrictIds.map((id) => districtMap.get(id)?.district_name ?? id).join(", ")
+                    : "None selected"}
+                </strong>
               </div>
-              <div className="dashboard-filters__group">
-                <span className="dashboard-filters__label">Variables</span>
-                <select
-                  value={exportAddVariableId}
-                  onChange={(event) => addExportVariable(event.target.value)}
-                >
-                  <option value="">Select variable</option>
-                  {variableOptions
-                    .filter((option) => !exportVariableIds.includes(option.id))
-                    .map((option) => (
-                      <option key={option.id} value={option.id}>
-                        {option.name}
-                      </option>
-                    ))}
-                </select>
-                <div className="analytics-chips">
-                  {exportVariableIds.map((id) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className="chip chip--active"
-                      onClick={() => removeExportVariable(id)}
-                    >
-                      {variableOptions.find((opt) => opt.id === id)?.name ?? id} ×
-                    </button>
-                  ))}
-                </div>
+              <div>
+                <span>Variables</span>
+                <strong>
+                  {exportVariableIds.length
+                    ? exportVariableIds
+                        .map((id) => variableOptions.find((option) => option.id === id)?.name ?? id)
+                        .join(", ")
+                    : "None selected"}
+                </strong>
+              </div>
+              <div>
+                <span>Time range</span>
+                <strong>{RANGE_OPTIONS.find((option) => option.id === rangePreset)?.label ?? "1 yr"}</strong>
               </div>
             </div>
             <button
@@ -2498,7 +2294,7 @@ export const AnalyticsPage = () => {
               {exportLoading ? "Generating CSV…" : "Download CSV"}
             </button>
             <p className="analytics-muted">
-              Export uses the selected time range and current province filter.
+              The file uses the districts, variables, and time range selected above.
             </p>
           </section>
         )}

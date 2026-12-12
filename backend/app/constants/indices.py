@@ -39,24 +39,10 @@ CLIMATE_INDICES = [
         "source": "MODIS",
     },
     {
-        "id": "hwdi",
-        "name": "Heat Wave Duration Index",
-        "description": "Longest run of days with Tmax > 40°C",
-        "unit": "days",
-        "source": "ERA5",
-    },
-    {
         "id": "gdd",
         "name": "Growing Degree Days",
         "description": "Sum of Tmean - 10°C for crop development",
         "unit": "°C-days",
-        "source": "ERA5",
-    },
-    {
-        "id": "tn90p",
-        "name": "Warm Nights (TN90p)",
-        "description": "Percentage of nights exceeding 90th percentile Tmin",
-        "unit": "%",
         "source": "ERA5",
     },
     {

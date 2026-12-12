@@ -58,6 +58,14 @@ SNAPSHOT_PARQUET_SOURCES: Dict[str, Dict[str, str]] = {
         "file": RAINFALL_PARQUET_RELATIVE,
         "column": "rainfall_mm",
     },
+    "relative_humidity": {
+        "path": "timeseries/humidity/district_daily",
+        "column": "relative_humidity",
+    },
+    "dewpoint_temp": {
+        "path": "timeseries/humidity/district_daily",
+        "column": "dewpoint_temp",
+    },
     "ndvi": {
         "path": VEGETATION_PARQUET_RELATIVE,
         "file": VEGETATION_PARQUET_RELATIVE,
@@ -464,36 +472,35 @@ def _parquet_snapshot_map(
         else:
             return EMPTY_SNAPSHOT.copy()
 
-    def resolve_latest(before: Optional[date]) -> Optional[date]:
-        if before is None:
-            sql = f"""
-                SELECT MAX(CAST(date AS DATE)) AS max_date
-                FROM read_parquet('{parquet_source}')
-            """
-            params = []
-        else:
-            sql = f"""
-                SELECT MAX(CAST(date AS DATE)) AS max_date
-                FROM read_parquet('{parquet_source}')
-                WHERE CAST(date AS DATE) <= ?
-            """
-            params = [before]
-        try:
-            latest_df = db_client.fetch_df(sql, *params)
-        except Exception as exc:  # pylint: disable=broad-except  # pragma: no cover
-            logger.warning("Parquet snapshot latest-date query failed for %s: %s", variable_id, exc)
-            return None
-        if latest_df.empty or bool(latest_df["max_date"].isna().all()):
-            return None
-        resolved = latest_df["max_date"].iloc[0]
-        if isinstance(resolved, pd.Timestamp):
-            return resolved.date()
-        return resolved
-
     if target_date is None:
-        target_date = resolve_latest(None)
-        if target_date is None:
+        # One row per district: the newest date that actually has a value.
+        # A shared max(date) can be a file date where this column is still null.
+        sql = f"""
+            SELECT date, district_id, value
+            FROM (
+                SELECT CAST(date AS DATE) AS date,
+                       CAST(district_id AS VARCHAR) AS district_id,
+                       {column} AS value,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY CAST(district_id AS VARCHAR)
+                           ORDER BY CAST(date AS DATE) DESC
+                       ) AS recency
+                FROM read_parquet('{parquet_source}')
+                WHERE {column} IS NOT NULL
+                  AND CAST(date AS DATE) IS NOT NULL
+            ) ranked
+            WHERE recency = 1
+        """
+        try:
+            df = db_client.fetch_df(sql)
+        except Exception as exc:  # pylint: disable=broad-except  # pragma: no cover
+            logger.warning("Parquet latest snapshot query failed for %s: %s", variable_id, exc)
             return EMPTY_SNAPSHOT.copy()
+        if df.empty:
+            return EMPTY_SNAPSHOT.copy()
+        df["date"] = pd.to_datetime(df["date"]).dt.date
+        df["district_id"] = df["district_id"].astype(str)
+        return df.reset_index(drop=True)
 
     sql = f"""
         SELECT CAST(date AS DATE) AS date,
@@ -516,11 +523,6 @@ def _parquet_snapshot_map(
             return EMPTY_SNAPSHOT.copy()
 
     df = query_snapshot(target_date)
-    if df.empty and target_date is not None:
-        fallback_date = resolve_latest(target_date)
-        if fallback_date and fallback_date != target_date:
-            df = query_snapshot(fallback_date)
-            target_date = fallback_date
     if df.empty:
         return EMPTY_SNAPSHOT.copy()
     df["date"] = pd.to_datetime(df["date"]).dt.date

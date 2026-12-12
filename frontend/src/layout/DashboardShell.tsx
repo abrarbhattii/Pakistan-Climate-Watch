@@ -51,13 +51,13 @@ export const DashboardShell = ({
       <ClimateGlobeBackdrop />
       <header className="sticky top-0 z-20 h-16 border-b border-teal-900/15 bg-[#e9eee4]/95 px-4 shadow-sm backdrop-blur-xl sm:px-6">
         <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-4">
-          <NavLink to="/" className="flex shrink-0 items-center gap-2.5" aria-label="Pakistan Climate Watch home">
+          <NavLink to="/" className="flex min-w-0 items-center gap-2.5" aria-label="Pakistan Climate Watch home">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-teal-700 to-cyan-800 text-white shadow-card">
               <Clock className="h-4.5 w-4.5" />
             </span>
-            <span className="leading-none">
+            <span className="min-w-0 leading-none">
               <span className="block text-[9px] font-bold tracking-[0.2em] text-gray-500">PAKISTAN</span>
-              <span className="mt-1 block whitespace-nowrap font-display text-[12px] font-extrabold tracking-[0.1em] text-gray-900">
+              <span className="mt-1 block truncate font-display text-[12px] font-extrabold tracking-[0.1em] text-gray-900">
                 CLIMATE WATCH
               </span>
             </span>
@@ -179,7 +179,7 @@ export const DashboardShell = ({
         </div>
       )}
 
-      <main className="relative z-10 space-y-4 bg-transparent p-4">
+      <main className="relative z-10 min-w-0 space-y-4 bg-transparent p-4">
           {renderedContent}
         </main>
     </div>

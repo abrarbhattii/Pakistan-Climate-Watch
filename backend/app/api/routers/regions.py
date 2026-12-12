@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date as date_type
-from typing import Any, Dict, List, Optional
-
-import pandas as pd
+from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -21,8 +19,7 @@ from app.schemas.region import (  # pylint: disable=import-error
     Province,
     ProvinceListResponse,
 )
-from app.services import region_service, timeseries_service, gee_client  # pylint: disable=import-error
-from app.services.gee_client import GEEUnavailable
+from app.services import region_service, timeseries_service  # pylint: disable=import-error
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -123,42 +120,9 @@ async def get_district_snapshots(
     )
 
 
-def gee_data_to_records(gee_data: pd.DataFrame) -> List[Dict[str, Any]]:
-    """Convert GEE DataFrame to snapshot records."""
-    records = []
-    for _, row in gee_data.iterrows():
-        records.append([
-            str(row.get("district_id")),
-            row.get("date"),
-            float(row.get("value", 0))
-        ])
-    return records
-
-
 @router.get("/districts/{district_id}", response_model=DistrictDetail)
 async def get_district_detail(district_id: str):
-    """Return district details prioritizing Google Earth Engine data."""
-    try:
-        # 1. Try Google Earth Engine first (primary data source)
-        gee_data = await gee_client.get_snapshot_map(district_id, "temp_mean")
-        if not gee_data.empty:
-            return DistrictSnapshotResponse(
-                variable_id="temperature",
-                snapshots=gee_data_to_records(gee_data),
-                source="google_earth_engine",
-                latest_date=gee_data['date'].max(),
-                is_live=True,
-                data_quality="high"
-            )
-        
-    # 2. ONLY fallback to database if GEE completely fails
-    except GEEUnavailable as exc:
-        logger.error(f"CRITICAL: GEE unavailable for district {district_id}")
-        pass # Fallback to DB
-    except Exception as exc:
-        logger.exception(f"Unexpected error fetching district {district_id}: {exc}")
-        pass # Fallback to DB
-
+    """Return district metadata and the latest stored value for each core variable."""
     row = region_service.get_district_by_id(district_id)
     if row is None:
         raise HTTPException(status_code=404, detail="District not found")
