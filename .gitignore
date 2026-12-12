@@ -18,3 +18,13 @@ settings.local.json
 
 .vscode/
 settings.json
+
+# FAO GAUL shapefile. Pointers were committed without the LFS objects,
+# which makes hosts such as Render fail at checkout. Keep these local only.
+infrastructure/seed-data/gaul/**/*.shp
+infrastructure/seed-data/gaul/**/*.shx
+infrastructure/seed-data/gaul/**/*.dbf
+infrastructure/seed-data/gaul/**/*.prj
+infrastructure/seed-data/gaul/**/*.cpg
+infrastructure/seed-data/gaul/**/*.sbn
+infrastructure/seed-data/gaul/**/*.sbx
