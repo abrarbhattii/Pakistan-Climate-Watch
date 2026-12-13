@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     api_host: str = "0.0.0.0"
     api_port: int = 8000
     cors_origins_raw: str = Field(
-        default="http://localhost:5173,http://127.0.0.1:5173, https://pakistan-climate-watch.onrender.com",
+        default="http://localhost:5173,http://127.0.0.1:5173, https://pak-climate-watch.onrender.com",
         validation_alias="CORS_ORIGINS",
         description="Comma-separated list of allowed CORS origins.",
     )
