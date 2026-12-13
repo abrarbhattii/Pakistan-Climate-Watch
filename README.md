@@ -170,6 +170,13 @@ docs/               # Technical documentation
 infrastructure/     # Docker + scripts
 ```
 
+## Google Earth Engine Integration
+
+Google Earth Engine service account configuration,
+access permissions, and secure credentials management
+have been established to support automated climate
+data updates through GitHub Actions.
+
 ## Docker (Optional)
 
 Docker is **optional**. If you plan to use it, all Dockerfiles live in:
