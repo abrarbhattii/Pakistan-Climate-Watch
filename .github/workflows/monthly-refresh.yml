@@ -12,10 +12,10 @@ jobs:
   refresh:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.11.11"
+          python-version: "3.11.18"
       - run: pip install -r data_pipeline/requirements.txt
       - name: Write Earth Engine key
         run: printf '%s' "$GEE_SA" > "$RUNNER_TEMP/gee-sa.json"
