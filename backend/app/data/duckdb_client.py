@@ -25,6 +25,12 @@ class DuckDBClient:
 
             # In-memory DB for now; swap to file if you need persistence
             self._conn = duckdb.connect()
+            spill_dir = data_dir / "cache" / "duckdb_tmp"
+            spill_dir.mkdir(parents=True, exist_ok=True)
+            self._conn.execute(f"SET memory_limit = '{settings.duckdb_memory_limit}'")
+            self._conn.execute(f"SET threads = {int(settings.duckdb_threads)}")
+            self._conn.execute(f"SET temp_directory = '{spill_dir.as_posix()}'")
+            self._conn.execute("SET preserve_insertion_order = false")
             self._conn.execute("INSTALL spatial")
             self._conn.execute("LOAD spatial")
 

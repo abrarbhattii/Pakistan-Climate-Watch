@@ -475,21 +475,16 @@ def _parquet_snapshot_map(
     if target_date is None:
         # One row per district: the newest date that actually has a value.
         # A shared max(date) can be a file date where this column is still null.
+        # Aggregating keeps one row per district in memory; a window function
+        # would buffer and sort the whole multi-year dataset.
         sql = f"""
-            SELECT date, district_id, value
-            FROM (
-                SELECT CAST(date AS DATE) AS date,
-                       CAST(district_id AS VARCHAR) AS district_id,
-                       {column} AS value,
-                       ROW_NUMBER() OVER (
-                           PARTITION BY CAST(district_id AS VARCHAR)
-                           ORDER BY CAST(date AS DATE) DESC
-                       ) AS recency
-                FROM read_parquet('{parquet_source}')
-                WHERE {column} IS NOT NULL
-                  AND CAST(date AS DATE) IS NOT NULL
-            ) ranked
-            WHERE recency = 1
+            SELECT max(CAST(date AS DATE)) AS date,
+                   CAST(district_id AS VARCHAR) AS district_id,
+                   arg_max({column}, CAST(date AS DATE)) AS value
+            FROM read_parquet('{parquet_source}')
+            WHERE {column} IS NOT NULL
+              AND CAST(date AS DATE) IS NOT NULL
+            GROUP BY CAST(district_id AS VARCHAR)
         """
         try:
             df = db_client.fetch_df(sql)
@@ -557,6 +552,9 @@ def get_latest_snapshots(
     return snapshots
 
 
+_SNAPSHOT_CACHE: Dict[Tuple[str, Optional[str]], Tuple[datetime, pd.DataFrame]] = {}
+
+
 def get_snapshot_map(
     variable_id: str,
     target_date: Optional[date] = None,
@@ -566,9 +564,17 @@ def get_snapshot_map(
     if target_date:
         target_date = _normalize_date(target_date)
 
+    ttl_seconds = max(0, int(getattr(settings, "cache_ttl", 0) or 0))
+    cache_key = (str(variable_id), target_date.isoformat() if target_date else None)
+    cached = _SNAPSHOT_CACHE.get(cache_key)
+    if cached and (datetime.utcnow() - cached[0]).total_seconds() <= ttl_seconds:
+        return cached[1].copy()
+
     if variable_id in SNAPSHOT_PARQUET_SOURCES:
         parquet_df = _parquet_snapshot_map(variable_id, target_date)
         if not parquet_df.empty:
+            if ttl_seconds > 0:
+                _SNAPSHOT_CACHE[cache_key] = (datetime.utcnow(), parquet_df.copy())
             return cast(pd.DataFrame, parquet_df)
 
     gee_df = _gee_snapshot_map(variable_id, target_date)

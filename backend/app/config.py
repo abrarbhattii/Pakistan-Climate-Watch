@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     cache_ttl: int = 3600
     log_level: str = "INFO"
 
+    # DuckDB otherwise sizes itself from the host, not the container limit.
+    duckdb_memory_limit: str = "256MB"
+    duckdb_threads: int = 1
+
     # Google Earth Engine
     gee_enabled: bool = True
     gee_project_id: Optional[str] = None
