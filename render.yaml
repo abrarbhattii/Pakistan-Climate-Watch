@@ -15,7 +15,7 @@ services:
       - key: GEE_ENABLED
         value: "false"
       - key: CORS_ORIGINS
-        value: https://pak-climate-watch.onrender.com
+        value: https://pak-climate-watch.onrender.com,https://pak-climate-watch.smart-sensing.org
       - key: LOG_LEVEL
         value: INFO
 
