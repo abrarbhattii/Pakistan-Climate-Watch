@@ -8,7 +8,7 @@ import { useDashboardStore } from "../../state/dashboardStore";
 import "../../components/dashboard/dashboard-modules.css";
 
 export const DashboardPage = () => {
-  const explore = useExploreState();
+  const explore = useExploreState({ queued: true });
   const {
     activeVariable,
     datasetLatest,
@@ -17,7 +17,7 @@ export const DashboardPage = () => {
     series,
     seriesLoading,
     seriesError,
-  } = useDashboardData();
+  } = useDashboardData({ queued: true });
   const {
     alertsOnly,
     selectedRegion,
@@ -51,6 +51,7 @@ export const DashboardPage = () => {
   const workspace = (
     <div className="max-w-7xl mx-auto">
       <MonitoringMatrix
+        explore={explore}
         detail={detail}
         alertsOnly={alertsOnly}
         series={series}

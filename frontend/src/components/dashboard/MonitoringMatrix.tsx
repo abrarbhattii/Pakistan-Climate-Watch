@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
-import type { DistrictDetail, DistrictSnapshotResponse } from "../../types/regions";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { DistrictDetail } from "../../types/regions";
 import type { DistrictOption, TimeSeriesPoint } from "../../types/timeseries";
-import { useExploreState } from "../../hooks/useExploreState";
+import { useExploreState, type ExploreState } from "../../hooks/useExploreState";
 import { useDashboardStore } from "../../state/dashboardStore";
 import { fetchDistrictSnapshots } from "../../services/regionApi";
+import { runMonitoringRequest } from "../../services/monitoringQueue";
 import "./dashboard-modules.css";
 
 type Props = {
+  explore?: ExploreState;
   detail?: DistrictDetail;
   alertsOnly?: boolean;
   series?: TimeSeriesPoint[];
@@ -81,11 +83,6 @@ const statusForType = (type: ProblemType, row: TableRow): ProblemStatus => {
   return coldStatus(row.tempMin);
 };
 
-const needsAttentionAny = (row: TableRow): boolean => {
-  const types: ProblemType[] = ["drought", "heat", "veg", "cold"];
-  return types.some((t) => statusForType(t, row) !== "normal");
-};
-
 const labelForType = (type: ProblemType): string => {
   if (type === "drought") return "Drought";
   if (type === "heat") return "Heat";
@@ -105,6 +102,23 @@ const descriptionForType = (type: ProblemType): string => {
   if (type === "heat") return "Temp Max ≥ 38°C (warning), ≥ 40°C (urgent)";
   if (type === "veg") return "VCI ≤ 35% (warning), ≤ 20% (urgent)";
   return "Temp Min ≤ 10°C (warning), ≤ 5°C (urgent)";
+};
+
+type SnapshotField = "tempMax" | "tempMin" | "ndvi" | "vci" | "spi3";
+
+const MONITORING_SNAPSHOTS: { id: string; label: string; field: SnapshotField }[] = [
+  { id: "temp_max", label: "heat", field: "tempMax" },
+  { id: "temp_min", label: "cold nights", field: "tempMin" },
+  { id: "ndvi", label: "NDVI", field: "ndvi" },
+  { id: "vci", label: "vegetation condition", field: "vci" },
+  { id: "spi3", label: "drought", field: "spi3" },
+];
+
+const typeIsLoaded = (type: ProblemType, received: ReadonlySet<string>) => {
+  if (type === "drought") return received.has("spi3");
+  if (type === "heat") return received.has("temp_max");
+  if (type === "veg") return received.has("vci") || received.has("ndvi");
+  return received.has("temp_min");
 };
 
 const formatStatus = (value?: number, thresholds?: [number, number]) => {
@@ -142,12 +156,14 @@ const summarizeSeries = (series?: TimeSeriesPoint[]) => {
 };
 
 export const MonitoringMatrix = ({
+  explore: exploreFromParent,
   detail,
   alertsOnly,
   series,
   activeVariable,
 }: Props) => {
-  const explore = useExploreState();
+  const localExplore = useExploreState({ enabled: !exploreFromParent });
+  const explore = exploreFromParent ?? localExplore;
   const { selectedRegion, activeProvinceId, setSelectedRegion, setAlertsOnly } = useDashboardStore((state) => ({
     selectedRegion: state.selectedRegion,
     activeProvinceId: state.activeProvinceId,
@@ -218,14 +234,18 @@ export const MonitoringMatrix = ({
     });
   }
 
-  const [tableRows, setTableRows] = useState<TableRow[]>([]);
   const [allTableRows, setAllTableRows] = useState<TableRow[]>([]);
   const [tableLoading, setTableLoading] = useState(true);
   const [tableError, setTableError] = useState<string>();
+  const [tableWarning, setTableWarning] = useState<string>();
+  const [loadingVariable, setLoadingVariable] = useState<string>();
+  const [receivedVars, setReceivedVars] = useState<string[]>([]);
+  const [snapshotsComplete, setSnapshotsComplete] = useState(false);
   const [tableReloadKey, setTableReloadKey] = useState(0);
   const [activeType, setActiveType] = useState<ProblemType>("drought");
   const [showAllDistricts, setShowAllDistricts] = useState(false);
   const [snapshotDateByVar, setSnapshotDateByVar] = useState<Record<string, string>>({});
+  const pickedTypeRef = useRef(false);
 
   const provinceNameById = useMemo(() => {
     const entries = explore.options?.provinces?.map((p) => [p.province_id, p.province_name] as const) ?? [];
@@ -249,82 +269,104 @@ export const MonitoringMatrix = ({
       if (explore.error) {
         setTableError("Failed to load district options for monitoring.");
         setTableLoading(false);
+        setLoadingVariable(undefined);
       } else {
         setTableLoading(true);
+        setLoadingVariable(undefined);
       }
       return;
     }
 
     setTableLoading(true);
     setTableError(undefined);
-    const vars = [
-      "temp_max",
-      "temp_min",
-      "ndvi",
-      "vci",
-      "spi3",
-    ];
-    Promise.all(vars.map((v) => fetchDistrictSnapshots(v)))
-      .then((responses: DistrictSnapshotResponse[]) => {
+    setTableWarning(undefined);
+    setSnapshotsComplete(false);
+    setReceivedVars([]);
+    setAllTableRows([]);
+    setLoadingVariable(MONITORING_SNAPSHOTS[0]?.label);
+    pickedTypeRef.current = false;
+
+    let rows: TableRow[] = districts.map((district) => ({
+      districtId: String(district.district_id),
+      districtName: district.district_name,
+      provinceId: district.province_id,
+      provinceName: provinceNameById.get(district.province_id) ?? "—",
+    }));
+
+    const loadSnapshots = async () => {
+      const failures: string[] = [];
+      let displayed = false;
+
+      for (const variable of MONITORING_SNAPSHOTS) {
         if (cancelled) return;
-        const byVar = new Map<string, Map<string, number>>();
-        const nextDates: Record<string, string> = {};
-        for (const resp of responses) {
-          const m = new Map<string, number>();
-          for (const s of resp.snapshots ?? []) {
-            const v = toNumber(s.value);
-            if (v === undefined) continue;
-            m.set(String(s.district_id), v);
+        setLoadingVariable(variable.label);
+        try {
+          const response = await runMonitoringRequest(() => fetchDistrictSnapshots(variable.id));
+          if (cancelled) return;
+          const values = new Map<string, number>();
+          for (const snapshot of response.snapshots ?? []) {
+            const value = toNumber(snapshot.value);
+            if (value === undefined) continue;
+            values.set(String(snapshot.district_id), value);
           }
-          byVar.set(resp.variable_id, m);
-          nextDates[resp.variable_id] =
-            resp.resolved_date ?? resp.requested_date ?? resp.latest_date ?? "";
+          rows = rows.map((row) => ({
+            ...row,
+            [variable.field]: values.get(row.districtId),
+          }));
+          setAllTableRows(rows);
+          setReceivedVars((current) =>
+            current.includes(variable.id) ? current : [...current, variable.id],
+          );
+          setSnapshotDateByVar((current) => ({
+            ...current,
+            [response.variable_id]:
+              response.resolved_date ?? response.requested_date ?? response.latest_date ?? "",
+          }));
+          setTableLoading(false);
+          if (!displayed) {
+            if (variable.id === "temp_max") setActiveType("heat");
+            else if (variable.id === "temp_min") setActiveType("cold");
+            else if (variable.id === "ndvi" || variable.id === "vci") setActiveType("veg");
+            else setActiveType("drought");
+          }
+          displayed = true;
+        } catch (error) {
+          console.error(error);
+          if (!cancelled) failures.push(variable.label);
         }
-        const filtered = activeProvinceId
-          ? districts.filter((district) => district.province_id === activeProvinceId)
-          : districts;
+      }
 
-        const rows: TableRow[] = filtered.map((district) => {
-          const districtId = String(district.district_id);
-          const row: TableRow = {
-            districtId,
-            districtName: district.district_name,
-            provinceId: district.province_id,
-            provinceName: provinceNameById.get(district.province_id) ?? "—",
-            tempMax: byVar.get("temp_max")?.get(districtId),
-            tempMin: byVar.get("temp_min")?.get(districtId),
-            ndvi: byVar.get("ndvi")?.get(districtId),
-            vci: byVar.get("vci")?.get(districtId),
-            spi3: byVar.get("spi3")?.get(districtId),
-          };
-          return row;
-        });
+      if (cancelled) return;
+      setLoadingVariable(undefined);
+      setSnapshotsComplete(true);
+      setTableLoading(false);
+      if (!displayed) {
+        setTableError("Failed to load monitoring table.");
+      } else if (failures.length > 0) {
+        setTableWarning(`Could not load ${failures.join(", ")}.`);
+      }
+    };
 
-        // Keep all rows; filtering/sorting happens per problem type for the ER view.
-        setAllTableRows(rows);
-        setTableRows(rows);
-        setSnapshotDateByVar(nextDates);
-      })
-      .catch((error) => {
-        console.error(error);
-        if (!cancelled) setTableError("Failed to load monitoring table.");
-      })
-      .finally(() => {
-        if (!cancelled) setTableLoading(false);
-      });
+    void loadSnapshots();
     return () => {
       cancelled = true;
     };
   }, [
     explore.options?.districts,
     explore.error,
-    activeProvinceId,
     selectedRegion?.level,
     provinceNameById,
     tableReloadKey,
   ]);
 
   const types: ProblemType[] = ["drought", "heat", "veg", "cold"];
+
+  const scopedRows = useMemo(() => {
+    if (!activeProvinceId) return allTableRows;
+    return allTableRows.filter((row) => row.provinceId === activeProvinceId);
+  }, [activeProvinceId, allTableRows]);
+
+  const received = useMemo(() => new Set(receivedVars), [receivedVars]);
 
   const countsByType = useMemo(() => {
     const out: Record<ProblemType, number> = {
@@ -333,29 +375,32 @@ export const MonitoringMatrix = ({
       veg: 0,
       cold: 0,
     };
-    for (const row of allTableRows) {
+    for (const row of scopedRows) {
       for (const t of types) {
+        if (!typeIsLoaded(t, received)) continue;
         if (statusForType(t, row) !== "normal") out[t] += 1;
       }
     }
     return out;
-  }, [allTableRows]);
+  }, [received, scopedRows]);
 
   const needsAttentionCount = useMemo(() => {
-    return allTableRows.filter(needsAttentionAny).length;
-  }, [allTableRows]);
+    return scopedRows.filter((row) =>
+      types.some((type) => typeIsLoaded(type, received) && statusForType(type, row) !== "normal"),
+    ).length;
+  }, [received, scopedRows]);
 
-  const totalDistricts = allTableRows.length;
+  const totalDistricts = scopedRows.length;
   const normalDistricts = Math.max(0, totalDistricts - needsAttentionCount);
 
-  // Choose a default type based on largest count once data is loaded.
   useEffect(() => {
-    if (!allTableRows.length) return;
+    if (!snapshotsComplete || pickedTypeRef.current || !scopedRows.length) return;
+    pickedTypeRef.current = true;
     const best = [...types].sort((a, b) => (countsByType[b] ?? 0) - (countsByType[a] ?? 0))[0];
     if (best && (countsByType[best] ?? 0) > 0) {
       setActiveType(best);
     }
-  }, [allTableRows.length]);
+  }, [countsByType, scopedRows.length, snapshotsComplete]);
 
   const asOfVar =
     activeType === "drought"
@@ -368,7 +413,7 @@ export const MonitoringMatrix = ({
   const asOfDate = snapshotDateByVar[asOfVar] || snapshotDateByVar.spi3 || "";
 
   const typeAlerts = useMemo(() => {
-    const list = allTableRows
+    const list = scopedRows
       .map((r) => ({ row: r, status: statusForType(activeType, r) }))
       .filter((x) => (showAllDistricts ? true : x.status !== "normal"));
 
@@ -391,7 +436,7 @@ export const MonitoringMatrix = ({
       if (sd !== 0) return sd;
       return metricSort(metric(a.row), metric(b.row));
     });
-  }, [activeType, allTableRows, showAllDistricts]);
+  }, [activeType, scopedRows, showAllDistricts]);
 
   const badgeClass = (status: ProblemStatus) => {
     if (status === "urgent") {
@@ -406,7 +451,10 @@ export const MonitoringMatrix = ({
   const statusLabel = (status: ProblemStatus) =>
     status === "urgent" ? "URGENT" : status === "warning" ? "WARNING" : "NORMAL";
 
+  const activeTypeLoaded = typeIsLoaded(activeType, received);
+
   const metricValue = (row: TableRow): string => {
+    if (!activeTypeLoaded) return "…";
     if (activeType === "drought") return row.spi3 !== undefined ? row.spi3.toFixed(2) : "—";
     if (activeType === "heat") return row.tempMax !== undefined ? row.tempMax.toFixed(1) : "—";
     if (activeType === "veg") return row.vci !== undefined ? `${row.vci.toFixed(0)}%` : row.ndvi !== undefined ? row.ndvi.toFixed(2) : "—";
@@ -429,9 +477,11 @@ export const MonitoringMatrix = ({
           </div>
         </header>
 
-        {tableLoading ? (
-          <p className="mt-4 text-sm text-gray-600 dark:text-slate-300">Loading monitoring…</p>
-        ) : tableError ? (
+        {tableLoading && allTableRows.length === 0 ? (
+          <p className="mt-4 text-sm text-gray-600 dark:text-slate-300">
+            {loadingVariable ? `Loading ${loadingVariable}…` : "Loading districts…"}
+          </p>
+        ) : tableError && allTableRows.length === 0 ? (
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <p className="text-sm text-rose-700 dark:text-rose-300">{tableError}</p>
             <button
@@ -446,7 +496,7 @@ export const MonitoringMatrix = ({
               Retry
             </button>
           </div>
-        ) : needsAttentionCount === 0 && !showAllDistricts ? (
+        ) : snapshotsComplete && needsAttentionCount === 0 && !showAllDistricts ? (
           <div className="mt-4 rounded-2xl border border-dashed border-emerald-200 bg-emerald-50/40 p-10 text-center dark:border-emerald-500/20 dark:bg-emerald-500/10">
             <p className="text-xl font-extrabold text-emerald-900 dark:text-emerald-100">ALL CLEAR</p>
             <p className="mt-2 text-sm font-medium text-emerald-900/80 dark:text-emerald-100/80">
@@ -465,6 +515,14 @@ export const MonitoringMatrix = ({
           </div>
         ) : (
           <>
+            {loadingVariable && (
+              <p className="mt-4 text-sm text-gray-600 dark:text-slate-300">
+                Loading {loadingVariable}…
+              </p>
+            )}
+            {tableWarning && (
+              <p className="mt-2 text-sm text-amber-800 dark:text-amber-200">{tableWarning}</p>
+            )}
             <div className="mt-4 rounded-2xl border border-gray-200/70 bg-white/60 p-4 dark:border-slate-800/70 dark:bg-slate-950/30">
               <p className="text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-slate-400 mb-3">
                 Current status
@@ -556,7 +614,11 @@ export const MonitoringMatrix = ({
                 </div>
               </div>
 
-              {!showAllDistricts && (countsByType[activeType] ?? 0) === 0 ? (
+              {!activeTypeLoaded ? (
+                <p className="mt-4 text-sm text-gray-600 dark:text-slate-300">
+                  Loading {labelForType(activeType).toLowerCase()}…
+                </p>
+              ) : !showAllDistricts && (countsByType[activeType] ?? 0) === 0 ? (
                 <div className="mt-4 rounded-2xl border border-dashed border-gray-200 bg-white/60 p-8 text-center dark:border-slate-800 dark:bg-slate-950/25">
                   <p className="text-lg font-semibold text-gray-900 dark:text-white">No alerts for this type</p>
                   <p className="mt-1 text-sm text-gray-600 dark:text-slate-300">
@@ -602,9 +664,13 @@ export const MonitoringMatrix = ({
                           {metricValue(row)}
                         </span>
                         <span className="text-right">
-                          <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${badgeClass(status)}`}>
-                            {statusLabel(status)}
-                          </span>
+                          {activeTypeLoaded ? (
+                            <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${badgeClass(status)}`}>
+                              {statusLabel(status)}
+                            </span>
+                          ) : (
+                            <span className="text-[13px] text-gray-400 dark:text-slate-500">…</span>
+                          )}
                         </span>
                       </button>
                     ))}

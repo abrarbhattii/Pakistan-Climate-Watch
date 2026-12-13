@@ -6,6 +6,7 @@ import { fetchDistrictDetail } from "../services/regionApi";
 import type { DistrictDetail } from "../types/regions";
 import type { TimeSeriesPoint } from "../types/timeseries";
 import { useDashboardStore } from "../state/dashboardStore";
+import { runMonitoringRequest } from "../services/monitoringQueue";
 import { useDataFreshness } from "./useDataFreshness";
 import {
   DEFAULT_VARIABLE_BY_GROUP,
@@ -18,7 +19,8 @@ const toIsoDate = (value?: string | Date | null) => {
   return formatISO(value, { representation: "date" });
 };
 
-export function useDashboardData() {
+export function useDashboardData(options?: { queued?: boolean }) {
+  const queued = options?.queued === true;
   const { selectedRegion, variableGroups, timeRange } = useDashboardStore(
     (state) => ({
       selectedRegion: state.selectedRegion,
@@ -26,7 +28,7 @@ export function useDashboardData() {
       timeRange: state.timeRange,
     }),
   );
-  const freshness = useDataFreshness();
+  const freshness = useDataFreshness({ queued });
 
   const [detail, setDetail] = useState<DistrictDetail>();
   const [detailLoading, setDetailLoading] = useState(false);
@@ -83,7 +85,9 @@ export function useDashboardData() {
     }
     setDetailLoading(true);
     setDetailError(undefined);
-    fetchDistrictDetail(selectedRegion.code)
+    const detailRequest = () => fetchDistrictDetail(selectedRegion.code);
+    const pendingDetail = queued ? runMonitoringRequest(detailRequest) : detailRequest();
+    pendingDetail
       .then((data) => {
         if (!cancelled) setDetail(data);
       })
@@ -97,7 +101,7 @@ export function useDashboardData() {
     return () => {
       cancelled = true;
     };
-  }, [selectedRegion]);
+  }, [queued, selectedRegion]);
 
   useEffect(() => {
     let cancelled = false;
@@ -116,7 +120,9 @@ export function useDashboardData() {
       start_date: toIsoDate(cappedTimeRange.start),
       end_date: toIsoDate(cappedTimeRange.end),
     };
-    fetchTimeSeries(payload)
+    const seriesRequest = () => fetchTimeSeries(payload);
+    const pendingSeries = queued ? runMonitoringRequest(seriesRequest) : seriesRequest();
+    pendingSeries
       .then((points) => {
         if (!cancelled) setSeries(points);
       })
@@ -135,13 +141,18 @@ export function useDashboardData() {
           representation: "date",
         });
         setSeriesError("Failed to load full time series. Showing fallback.");
-        fetchTimeSeries({
-          district_id: payload.district_id,
-          data_id: payload.data_id,
-          variable_id: payload.variable_id,
-          start_date: fallbackStart,
-          end_date: today,
-        })
+        const fallbackRequest = () =>
+          fetchTimeSeries({
+            district_id: payload.district_id,
+            data_id: payload.data_id,
+            variable_id: payload.variable_id,
+            start_date: fallbackStart,
+            end_date: today,
+          });
+        const pendingFallback = queued
+          ? runMonitoringRequest(fallbackRequest)
+          : fallbackRequest();
+        pendingFallback
           .then((points) => {
             if (!cancelled) setSeries(points);
           })
@@ -156,7 +167,7 @@ export function useDashboardData() {
     return () => {
       cancelled = true;
     };
-  }, [selectedRegion, activeVariable, cappedTimeRange]);
+  }, [queued, selectedRegion, activeVariable, cappedTimeRange]);
 
   return {
     activeVariable,

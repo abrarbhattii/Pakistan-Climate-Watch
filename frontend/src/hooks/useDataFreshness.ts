@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { DatasetFreshness } from "../types/metadata";
 import { fetchFreshness } from "../services/metadataApi";
+import { runMonitoringRequest } from "../services/monitoringQueue";
 
 type FreshnessState = {
   datasets: DatasetFreshness[];
@@ -9,7 +10,8 @@ type FreshnessState = {
   error?: string;
 };
 
-export function useDataFreshness(): FreshnessState {
+export function useDataFreshness(options?: { queued?: boolean }): FreshnessState {
+  const queued = options?.queued === true;
   const [datasets, setDatasets] = useState<DatasetFreshness[]>([]);
   const [generatedAt, setGeneratedAt] = useState<string>();
   const [loading, setLoading] = useState(true);
@@ -17,7 +19,8 @@ export function useDataFreshness(): FreshnessState {
 
   useEffect(() => {
     let active = true;
-    fetchFreshness()
+    const pending = queued ? runMonitoringRequest(() => fetchFreshness()) : fetchFreshness();
+    pending
       .then((response) => {
         if (!active) return;
         setDatasets(response.datasets);
@@ -37,7 +40,7 @@ export function useDataFreshness(): FreshnessState {
     return () => {
       active = false;
     };
-  }, []);
+  }, [queued]);
 
   return { datasets, generatedAt, loading, error };
 }

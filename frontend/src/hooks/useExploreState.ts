@@ -3,13 +3,14 @@ import {
   fetchExploreOptions,
   fetchTimeSeries,
 } from "../services/exploreApi";
+import { runMonitoringRequest } from "../services/monitoringQueue";
 import type {
   ExploreOptions,
   TimeSeriesPoint,
   TimeSeriesRequest,
 } from "../types/timeseries";
 
-type ExploreState = {
+export type ExploreState = {
   options?: ExploreOptions;
   loading: boolean;
   error?: string;
@@ -18,7 +19,14 @@ type ExploreState = {
   loadTimeSeries: (payload: TimeSeriesRequest) => Promise<void>;
 };
 
-export function useExploreState(): ExploreState {
+type UseExploreOptions = {
+  enabled?: boolean;
+  queued?: boolean;
+};
+
+export function useExploreState(config?: UseExploreOptions): ExploreState {
+  const enabled = config?.enabled !== false;
+  const queued = config?.queued === true;
   const [options, setOptions] = useState<ExploreOptions>();
   const [timeSeries, setTimeSeries] = useState<TimeSeriesPoint[]>([]);
   const [loading, setLoading] = useState(false);
@@ -31,7 +39,9 @@ export function useExploreState(): ExploreState {
     setLoading(true);
     setError(undefined);
     try {
-      const data = await fetchExploreOptions();
+      const data = await (queued
+        ? runMonitoringRequest(() => fetchExploreOptions())
+        : fetchExploreOptions());
       const hasStatus = data.variables?.some((item) => Boolean(item.status));
       const normalized = hasStatus
         ? { ...data, variables: data.variables.filter((item) => item.status === "production") }
@@ -49,14 +59,16 @@ export function useExploreState(): ExploreState {
         setLoading(false);
       }
     }
-  }, []);
+  }, [queued]);
 
   const loadTimeSeries = useCallback(async (payload: TimeSeriesRequest) => {
     const requestId = ++latestRequestRef.current;
     setLoading(true);
     setError(undefined);
     try {
-      const data = await fetchTimeSeries(payload);
+      const data = await (queued
+        ? runMonitoringRequest(() => fetchTimeSeries(payload))
+        : fetchTimeSeries(payload));
       if (mountedRef.current && requestId === latestRequestRef.current) {
         setTimeSeries(data);
       }
@@ -75,15 +87,16 @@ export function useExploreState(): ExploreState {
         setLoading(false);
       }
     }
-  }, []);
+  }, [queued]);
 
   useEffect(() => {
+    if (!enabled) return;
     mountedRef.current = true;
     loadOptions();
     return () => {
       mountedRef.current = false;
     };
-  }, [loadOptions]);
+  }, [enabled, loadOptions]);
 
   return { options, loading, error, timeSeries, loadOptions, loadTimeSeries };
 }
