@@ -23,6 +23,26 @@ _LOCAL_PROVINCES_CACHE: Optional[ee.FeatureCollection] = None
 _LOCAL_BOUNDARY_CACHE: Optional[ee.FeatureCollection] = None
 
 
+def _service_account_credentials():
+    """Load the Actions service-account key with Earth Engine scopes.
+
+    A key picked up only through GOOGLE_APPLICATION_CREDENTIALS has no OAuth
+    scopes, and Earth Engine then rejects the token with invalid_scope.
+    """
+    key_path = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+    if not key_path:
+        return None
+    from google.oauth2 import service_account
+
+    return service_account.Credentials.from_service_account_file(
+        key_path,
+        scopes=[
+            "https://www.googleapis.com/auth/earthengine",
+            "https://www.googleapis.com/auth/cloud-platform",
+        ],
+    )
+
+
 def initialize_gee(project: Optional[str] = None) -> bool:
     """Initialize Google Earth Engine."""
     if not is_gee_enabled():
@@ -34,14 +54,21 @@ def initialize_gee(project: Optional[str] = None) -> bool:
     if _INITIALIZED:
         return True
     try:
-        if project or DEFAULT_PROJECT:
-            ee.Initialize(project=project or DEFAULT_PROJECT)
+        resolved_project = project or DEFAULT_PROJECT or None
+        credentials = _service_account_credentials()
+        if credentials is not None:
+            if resolved_project:
+                ee.Initialize(credentials, project=resolved_project)
+            else:
+                ee.Initialize(credentials)
+        elif resolved_project:
+            ee.Initialize(project=resolved_project)
         else:
             ee.Initialize()
         print("✅ Earth Engine initialized")
         globals()["_INITIALIZED"] = True
         return True
-    except ee.EEException as exc:
+    except Exception as exc:
         print(f"❌ Failed to initialize Earth Engine: {exc}")
     return False
 
